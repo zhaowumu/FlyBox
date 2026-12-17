@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- WPF creates the first HWND, so DPI awareness must be set in the native manifest. -->
+    <NoWarn>$(NoWarn);WFO0003</NoWarn>
+    <ApplicationIcon Condition="Exists('FlyBox.ico')">FlyBox.ico</ApplicationIcon>
+    <DebugType>embedded</DebugType>
+    <NuGetAudit>false</NuGetAudit>
+  </PropertyGroup>
+</Project>
