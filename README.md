@@ -2,6 +2,16 @@
 
 Windows 桌面工具箱。启动 FlyBox.exe 后只显示桌宠和托盘图标。点击桌宠或托盘图标，即可截图、录屏、下载媒体、打开网络管理中心或更改偏好。拖动桌宠可调整位置。隐藏桌宠后可从托盘重新显示。
 
+## 安装与自动更新
+
+从 [GitHub 正式版](https://github.com/zhaowumu/FlyBox/releases/latest) 下载 **FlyBox-win-x64.zip**，完整解压到当前用户可写的独立目录，运行 FlyBox.exe。需要 Windows x64 和 [.NET 10 桌面运行时](https://dotnet.microsoft.com/download/dotnet/10.0)。v1.1.0 是首个支持更新的版本。更早的版本请先退出，再手动解压新版。不要单独移动 EXE 或修改签名清单和程序文件。
+
+进入“偏好设置 → 软件更新”，可以查看当前版本、上次检查时间、更新日志并手动检查。默认启动约 30 秒后检查，成功后间隔 24 小时，网络异常时稍后静默重试。自动检查、自动下载、空闲安装可分别关闭。更新使用系统网络代理，无需登录 GitHub。
+
+安装时关闭工具窗口，结束录屏、回放、媒体队列（含暂停任务）和全机流量统计。自动安装还要等待键鼠空闲 90 秒。重启会重置本次会话流量计数。偏好、下载历史和工具引擎存放在用户目录中，升级时保留。关闭自动安装后，可在更新页点击“重启并安装”。
+
+客户端从正式版读取签名的 FlyBox-release.json，验证版本、大小及下载包 SHA-256。解压时限制路径和大小，安装前再次核对 FlyBox.update.json 的签名和各文件哈希。程序目录下的 .flybox-update 保存待安装文件和版本备份，请勿手动修改。替换失败或新进程未发出启动确认时尝试自动恢复。升级成功后可在设置中回退一次，已回退的版本不会再次自动安装。若遇断电或磁盘故障，可重新解压官方包恢复。
+
 ## 外观和快捷键
 
 点击工具盒右上角的滑杆图标，或运行 `FlyBox.exe --settings`。默认深色，切换深浅色会立即更新已打开的窗口并记住选择。桌宠、复制链接提示、关闭窗口后继续监测和截图自动保存也可在这里开关。各工具的设置页都能打开偏好设置。
@@ -83,6 +93,10 @@ Windows 桌面工具箱。启动 FlyBox.exe 后只显示桌宠和托盘图标。
 偏好在 %LOCALAPPDATA%\FlyBox\preferences.json，事件在同目录的 network-events.json。事件只保存时间、级别与简要标题，不保存域名、应用连接明细或订阅。
 
 ## 构建与验证
+
+正式发布使用 .github/workflows/release.yml。推送形如 v1.1.0 的三段式版本标签后，GitHub Actions 在 Windows 构建、自检、签名并发布 ZIP 和版本清单。普通分支提交不发布。可在 releases/ 下添加与标签同名的 Markdown 更新说明。签名使用仓库 Actions Secret `FLYBOX_RELEASE_KEY`（ECDSA P-256，PKCS#8 Base64），私钥不可提交。只允许受信任的维护者修改发布流程和推送正式标签。更换公钥需先用旧密钥发布过渡版本。普通本地构建不带签名，不能直接安装更新。
+
+在程序目录运行 `FlyBox.exe --verify-package` 可验证本地签名包，退出码 0 表示通过。运行 `FlyBox.exe --check-release .check\release` 会下载正式版到独立目录并验签，结果见 release.txt，不替换当前程序。
 
 需要 Windows x64 和 .NET 10 桌面运行时。使用支持 .NET 10 的 SDK 构建，首次还原需从 NuGet 获取 Microsoft.Diagnostics.Tracing.TraceEvent、NAudio.Wasapi 及依赖。分发时请保留整个发布目录。
 

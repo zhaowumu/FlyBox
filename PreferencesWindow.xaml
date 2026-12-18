@@ -85,9 +85,44 @@
    <StackPanel Margin="24,19,24,20">
     <DockPanel Margin="0,0,0,18">
      <local:Fox Width="42" Height="42" Margin="0,0,12,0"/>
-     <TextBlock Text="偏好设置" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="22"/>
+     <Button DockPanel.Dock="Right" x:Name="UpdatesLink" Content="软件更新  ›" Click="UpdatesPage" VerticalAlignment="Center" Background="{DynamicResource AccentSoftBrush}" Foreground="{DynamicResource AccentInkBrush}"/>
+     <TextBlock x:Name="PageTitle" Text="偏好设置" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="22"/>
     </DockPanel>
-    <Grid>
+    <StackPanel x:Name="UpdatePanel" Visibility="Collapsed">
+     <Border Style="{StaticResource Sheet}" Padding="22,18">
+      <StackPanel>
+       <DockPanel>
+        <Button x:Name="CheckNow" Style="{StaticResource Main}" DockPanel.Dock="Right" VerticalAlignment="Center" Click="CheckUpdate" Padding="20,11"/>
+        <StackPanel>
+         <TextBlock x:Name="VersionLabel" FontSize="19" FontWeight="SemiBold"/>
+         <TextBlock x:Name="LastCheck" Style="{StaticResource Minor}" Margin="0,6,0,0"/>
+        </StackPanel>
+       </DockPanel>
+       <Border Background="{DynamicResource AccentSoftBrush}" Padding="14,10" CornerRadius="8" Margin="0,16,0,0">
+        <TextBlock x:Name="UpdateStatus" TextWrapping="Wrap" Foreground="{DynamicResource AccentInkBrush}"/>
+       </Border>
+      </StackPanel>
+     </Border>
+     <Border Style="{StaticResource Sheet}" Padding="22,16" Margin="0,14">
+      <StackPanel>
+       <CheckBox Style="{StaticResource Switch}" x:Name="AutoCheck" Click="UpdateOption" Content="每天自动检查更新"/>
+       <TextBlock Style="{StaticResource Minor}" Text="仅检查 GitHub 上的正式版本。网络不可用时静默重试。"/>
+       <Border Height="1" Background="{DynamicResource OutlineBrush}" Margin="0,12"/>
+       <CheckBox Style="{StaticResource Switch}" x:Name="AutoDownload" Click="UpdateOption" Content="发现新版后自动下载"/>
+       <TextBlock Style="{StaticResource Minor}" Text="安装前验证发布签名和文件完整性，保留个人设置及下载历史。"/>
+       <Border Height="1" Background="{DynamicResource OutlineBrush}" Margin="0,12"/>
+       <CheckBox Style="{StaticResource Switch}" x:Name="AutoInstall" Click="UpdateOption" Content="空闲时自动安装并重启"/>
+       <TextBlock Style="{StaticResource Minor}" Text="关闭工具窗口且键鼠空闲 90 秒后安装。录屏、回放、媒体任务及全机统计期间暂停。"/>
+      </StackPanel>
+     </Border>
+     <Border Style="{StaticResource Sheet}" Padding="16,10">
+      <DockPanel>
+       <Button x:Name="Rollback" DockPanel.Dock="Right" Content="恢复上一版本" Click="RestoreVersion"/>
+       <Button Style="{StaticResource Link}" Click="Changes" Content="在 GitHub 查看更新日志  ↗" HorizontalAlignment="Left"/>
+      </DockPanel>
+     </Border>
+    </StackPanel>
+    <Grid x:Name="GeneralPanel">
      <Grid.ColumnDefinitions><ColumnDefinition Width="0.83*"/><ColumnDefinition Width="15"/><ColumnDefinition/></Grid.ColumnDefinitions>
      <Grid>
       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>

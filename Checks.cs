@@ -165,6 +165,13 @@ static class Checks
         var prefs=new PreferencesWindow(app);
         Assert(app.Settings.Dark && prefs.Dark.IsChecked==true && prefs.Editors[0].Text=="Alt+A","default dark");
         File.WriteAllBytes(Path.Combine(root,"preferences.png"),Render(prefs.Surface,826,595));
+        Click(prefs.UpdatesLink);
+        File.WriteAllBytes(Path.Combine(root,"updates.png"),Render(prefs.Surface,826,595));
+        Assert(prefs.UpdatePanel.Visibility==Visibility.Visible && prefs.AutoCheck.IsChecked==true &&
+            prefs.AutoDownload.IsChecked==true && prefs.AutoInstall.IsChecked==true,"update defaults");
+        Click(prefs.UpdatesLink);
+        UpdateChecks.Run(root);
+        report.WriteLine("PASS signed update checks, version ordering, trusted hosts, archive safety, failure rollback");
         var original=prefs.Surface.Background;
         prefs.Light.IsChecked=true;
         prefs.Light.RaiseEvent(new RoutedEventArgs(RadioButton.ClickEvent));

@@ -1,0 +1,62 @@
+name: Publish FlyBox
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: flybox-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.repository == 'zhaowumu/FlyBox' && github.ref_type == 'tag'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+      - name: Build portable Windows x64 app
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF_NAME -cnotmatch '^v(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})$') {throw 'Invalid version tag'}
+          $version=$env:GITHUB_REF_NAME.Substring(1)
+          dotnet publish FlyBox.csproj -c Release -o dist/FlyBox "-p:Version=$version" -p:DebugType=None -p:DebugSymbols=false
+          if ($LASTEXITCODE) {throw 'Build failed'}
+          Copy-Item README.md dist/FlyBox
+      - name: Run offline tests
+        shell: pwsh
+        run: |
+          $check=Start-Process ./dist/FlyBox/FlyBox.exe -ArgumentList '--check .check' -WindowStyle Hidden -PassThru -Wait
+          if (Test-Path .check/checks.txt) {Get-Content .check/checks.txt}
+          if ($check.ExitCode) {
+            if (Test-Path .check/failure.txt) {Get-Content .check/failure.txt}
+            throw 'Self-test failed'
+          }
+      - name: Sign and package
+        shell: pwsh
+        env:
+          FLYBOX_RELEASE_KEY: ${{ secrets.FLYBOX_RELEASE_KEY }}
+        run: ./tools/Package.ps1 -Version $env:GITHUB_REF_NAME.Substring(1) -Published dist/FlyBox -Output dist/FlyBox-win-x64.zip
+      - name: Verify signed files
+        shell: pwsh
+        run: |
+          $check=Start-Process ./dist/FlyBox/FlyBox.exe -ArgumentList '--verify-package' -WindowStyle Hidden -PassThru -Wait
+          if ($check.ExitCode) {throw 'Signature check failed'}
+      - name: Publish only after both assets are ready
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag=$env:GITHUB_REF_NAME
+          $notes="releases/$tag.md"
+          $extra=if (Test-Path $notes) {@('--notes-file',$notes)} else {@('--generate-notes')}
+          gh release create $tag dist/FlyBox-win-x64.zip dist/FlyBox-release.json --verify-tag --title "FlyBox $tag" @extra

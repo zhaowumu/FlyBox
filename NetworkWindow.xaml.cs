@@ -23,6 +23,7 @@ public partial class NetworkWindow : Window
     NetworkReport? report;
     string? detected;
     static bool installing;
+    internal static bool Installing=>installing;
     bool showingInstall;
     long last;
     sealed record FlowVisit(RadioButton Source, string AppName, double Offset, string Query, bool Unknown, bool Hosts);

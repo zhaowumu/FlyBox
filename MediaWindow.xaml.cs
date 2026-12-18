@@ -29,6 +29,7 @@ public partial class MediaWindow : Window
     CancellationTokenSource? parsing;
     readonly Queue<(Uri[] Links,bool Quick)> pendingLinks=new();
     bool updating;
+    internal bool BlocksRestart=>updating || parsing!=null || pendingLinks.Count>0 || jobs.Any(j=>!j.Ended || !j.Running.IsCompleted);
     string HistoryFile => Path.Combine(app.Root,"media-history.json");
     sealed record Saved(string Id,string File,string Label,DateTime Time);
     sealed class Job(MediaRequest request,MediaEngine engine)

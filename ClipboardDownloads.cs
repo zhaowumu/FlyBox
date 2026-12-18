@@ -51,6 +51,7 @@ internal sealed class ClipboardDownloads : IDisposable
     readonly Func<uint,Uri[]?> read;
     readonly DispatcherTimer debounce=new() { Interval=TimeSpan.FromMilliseconds(160) };
     DownloadPrompt? current;
+    internal bool ShowingPrompt=>current?.IsVisible==true;
     bool reading;
     int revision;
     uint sequence;

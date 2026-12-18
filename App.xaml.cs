@@ -19,6 +19,7 @@ internal sealed class Preferences
     public bool Hidden { get; set; }
     public MediaOptions Media { get; set; } = new();
     public RecordingOptions Recording { get; set; } = new();
+    public UpdateOptions Updates { get; set; } = new();
     public bool Dark { get; set; } = true;
     public string ScreenshotKey { get; set; } = "Alt+A";
     public string MediaKey { get; set; } = "";
@@ -35,6 +36,14 @@ public partial class App : Application
     internal static string Pictures => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "FlyBox");
     internal Preferences Settings { get; private set; } = new();
+    AppUpdates? updates;
+    internal AppUpdates Updates=>updates??=new(this);
+    internal bool CanRestart(bool automatic)=>!capturing && !Dispatcher.HasShutdownStarted &&
+        recorder?.Active!=true && recorder?.IsVisible!=true && recorder?.InstallButton.IsEnabled!=false &&
+        media?.BlocksRestart!=true && media?.IsVisible!=true && network?.IsVisible!=true &&
+        !NetworkWindow.Installing && Monitor.SystemMeter.Enabled==false && menu?.IsVisible!=true &&
+        (preferences==null || (!automatic && !preferences.HasUnsavedKeys)) &&
+        (!automatic || copiedLinks?.ShowingPrompt!=true);
     readonly System.Windows.Threading.DispatcherTimer retryHotkey = new() { Interval = TimeSpan.FromSeconds(3) };
     internal Shortcuts? Keys { get; private set; }
     PreferencesWindow? preferences;
@@ -186,6 +195,33 @@ public partial class App : Application
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        if(e.Args is ["--install-update",var process,var target,var ticket] && int.TryParse(process,out int parentId))
+        {
+            Shutdown(UpdateInstaller.Run(parentId,target,ticket));
+            return;
+        }
+        if(e.Args is ["--verify-package"])
+        {
+            try { ReleasePackage.Check(ReleasePackage.Home,ReleasePackage.Installed); Shutdown(0); }
+            catch { Shutdown(1); }
+            return;
+        }
+        if(e.Args is ["--check-release",var directoryName])
+        {
+            string testRoot=Path.GetFullPath(directoryName);
+            Directory.CreateDirectory(testRoot);
+            string reportFile=Path.Combine(testRoot,"release.txt");
+            try
+            {
+                var info=await ReleaseInfo.Latest(CancellationToken.None);
+                var stage=Path.Combine(testRoot,"release-"+Guid.NewGuid().ToString("N"));
+                await info.FetchPackage(stage,_=>{},CancellationToken.None);
+                File.WriteAllText(reportFile,$"PASS v{info.Version} {info.Size} {info.Digest} {stage}");
+                Shutdown(0);
+            }
+            catch(Exception ex) { File.WriteAllText(reportFile,ex.Message); Shutdown(1); }
+            return;
+        }
         if(e.Args.Length>0 && e.Args[0].StartsWith("--check")) Palette.Apply(this,true);
         if (e.Args is ["--check-sites", var siteDirectory])
         {
@@ -253,6 +289,7 @@ public partial class App : Application
 
         Settings.Media ??= new();
         Settings.Recording ??= new();
+        Settings.Updates ??= new();
         Palette.Apply(this,Settings.Dark);
         receiver = new HwndSource(new HwndSourceParameters("FlyBox.Hotkey")
             { ParentWindow = new IntPtr(-3), WindowStyle = 0 });
@@ -288,6 +325,8 @@ public partial class App : Application
         if (e.Args is ["--network"]) ShowNetwork();
         if (e.Args is ["--record"]) ShowRecorder();
         if (e.Args is ["--media"]) ShowMedia();
+        Updates.Start();
+        if(e.Args is ["--updated",var id]) UpdateInstaller.Signal(id);
     }
 
     void DisplayChanged(object? sender, EventArgs e) => Dispatcher.InvokeAsync(() =>
@@ -373,6 +412,7 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        updates?.Dispose();
         if (menu != null)
         {
             Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= DisplayChanged;

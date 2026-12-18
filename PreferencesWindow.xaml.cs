@@ -14,6 +14,7 @@ public partial class PreferencesWindow : Window
     readonly App app;
     internal readonly TextBox[] Editors=new TextBox[Shortcuts.Labels.Length];
     bool dirty;
+    internal bool HasUnsavedKeys=>dirty;
 
     internal PreferencesWindow(App owner)
     {
@@ -37,9 +38,71 @@ public partial class PreferencesWindow : Window
             Rows.Children.Add(row);
         }
         LoadKeys(app.Settings);
+        app.Updates.Changed+=ShowUpdate;
+        Closed+=(_,_)=>app.Updates.Changed-=ShowUpdate;
+        ShowUpdate();
         Sync();
         Activated+=(_,_)=>Sync();
-        PreviewKeyDown+=(_,e)=>{ if(e.Key==Key.Escape) Close(); };
+        PreviewKeyDown+=(_,e)=>
+        {
+            if(e.Key!=Key.Escape) return;
+            if(UpdatePanel.IsVisible) UpdatesPage(this,e); else Close();
+        };
+    }
+
+    void UpdatesPage(object sender,RoutedEventArgs e)
+    {
+        bool show=UpdatePanel.Visibility!=Visibility.Visible;
+        UpdatePanel.Visibility=show?Visibility.Visible:Visibility.Collapsed;
+        GeneralPanel.Visibility=show?Visibility.Collapsed:Visibility.Visible;
+        PageTitle.Text=show?"软件更新":"偏好设置";
+        ShowUpdate();
+    }
+    void ShowUpdate()
+    {
+        var service=app.Updates;
+        var options=app.Settings.Updates;
+        VersionLabel.Text="FlyBox  v"+ReleasePackage.Installed+"    ·    Windows x64";
+        LastCheck.Text="正式版    ·    "+(options.LastCheck?.ToLocalTime().ToString("上次检查 yyyy-MM-dd HH:mm")??"尚未检查");
+        UpdatesLink.Content=UpdatePanel.Visibility==Visibility.Visible?"‹  返回偏好设置":
+            service.Available!=""?"新版 v"+service.Available+"  ›":"软件更新  ›";
+        CheckNow.Content=service.Busy?"处理中…":service.ActionLabel;
+        CheckNow.IsEnabled=!service.Busy;
+        AutoCheck.IsChecked=options.Check;
+        AutoDownload.IsChecked=options.Download && options.Check;
+        AutoInstall.IsChecked=options.Install && options.Check && options.Download;
+        AutoCheck.IsEnabled=!service.Busy;
+        AutoDownload.IsEnabled=options.Check && !service.Busy;
+        AutoInstall.IsEnabled=options.Check && options.Download && !service.Busy;
+        Rollback.IsEnabled=!service.Busy && service.Previous!="";
+        Rollback.Content=service.Previous==""?"暂无可恢复版本":"恢复到 v"+service.Previous;
+        UpdateStatus.Text=service.Status!=""?service.Status:"可随时手动检查更新，升级后可恢复到上一版本。";
+    }
+    void UpdateOption(object sender,RoutedEventArgs e)
+    {
+        var options=app.Settings.Updates;
+        if(sender==AutoCheck) options.Check=AutoCheck.IsChecked==true;
+        if(sender==AutoDownload) options.Download=AutoDownload.IsChecked==true;
+        if(sender==AutoInstall) options.Install=AutoInstall.IsChecked==true;
+        app.Updates.SettingsChanged();
+    }
+    async void CheckUpdate(object sender,RoutedEventArgs e)
+    {
+        var service=app.Updates;
+        if(service.Staged && dirty) {UpdateStatus.Text="请先返回偏好设置保存快捷键，或关闭窗口放弃修改。";return;}
+        await service.Perform(true,install:service.Staged,download:service.Available!="");
+    }
+    async void RestoreVersion(object sender,RoutedEventArgs e)
+    {
+        if(dirty) {UpdateStatus.Text="请先保存快捷键。";return;}
+        if(MessageBox.Show(this,"恢复到 v"+app.Updates.Previous+" 并重启？当前版本将不再自动安装。","恢复上一版本",
+            MessageBoxButton.OKCancel,MessageBoxImage.Question)==MessageBoxResult.OK)
+            await app.Updates.Perform(true,rollback:true);
+    }
+    void Changes(object sender,RoutedEventArgs e)
+    {
+        try { Process.Start(new ProcessStartInfo(ReleaseInfo.Releases){UseShellExecute=true}); }
+        catch { UpdateStatus.Text="无法打开浏览器。"; }
     }
 
     void Sync()
