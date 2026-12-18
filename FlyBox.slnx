@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/FlyBox/FlyBox.csproj" />
+    <Project Path="src/Parsers/FlyBox.Parsers.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Parsers/FlyBox.Parsers.Tests.csproj" />
+  </Folder>
+</Solution>

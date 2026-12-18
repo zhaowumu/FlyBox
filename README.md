@@ -92,19 +92,39 @@ Windows 桌面工具箱。启动 FlyBox.exe 后只显示桌宠和托盘图标。
 
 偏好在 %LOCALAPPDATA%\FlyBox\preferences.json，事件在同目录的 network-events.json。事件只保存时间、级别与简要标题，不保存域名、应用连接明细或订阅。
 
+## 工程结构
+
+用 .NET 10 SDK 打开 [FlyBox.slnx](FlyBox.slnx)。解决方案包含 Windows 桌面应用、独立解析器类库和离线测试程序。桌面应用和测试程序都引用解析器库，解析器库不依赖 WPF。
+
+| 目录 | 维护内容 |
+| --- | --- |
+| [src/FlyBox](src/FlyBox/) | 应用入口、托盘和功能调度 |
+| [Shell](src/FlyBox/Shell/) · [Settings](src/FlyBox/Settings/) · [Themes](src/FlyBox/Themes/) | 桌宠和工具箱、偏好和快捷键、深浅主题 |
+| [Features/Network](src/FlyBox/Features/Network/) | 网络管理窗口、数据来源 `Providers`、流量统计 `Traffic` 和网站诊断 `Diagnostics` |
+| [Features/Screenshot](src/FlyBox/Features/Screenshot/) · [Features/Recording](src/FlyBox/Features/Recording/) | 截图、录屏和即时回放 |
+| [Features/Media](src/FlyBox/Features/Media/) | 下载窗口、剪贴板提示、网络请求、引擎管理、队列和导出 |
+| [src/Parsers](src/Parsers/) | 按平台分目录维护链接规则、分享页和媒体信息解析，详见[维护说明](src/Parsers/README.md) |
+| [Platform/Windows](src/FlyBox/Platform/Windows/) · [Assets](src/FlyBox/Assets/) | Windows 窗口操作、FFmpeg 定位、图标和应用清单 |
+| [Updates](src/FlyBox/Updates/) | 检查版本、验签、安装及回退 |
+| [tests/Parsers](tests/Parsers/) · [tests/SelfTests](tests/SelfTests/) | 独立解析器测试和桌面应用自检 |
+| [tools](tools/) · [.github/workflows](.github/workflows/) · [releases](releases/) | 签名打包、自动发布流程和版本说明 |
+
+开发时从仓库根目录执行下方命令。`bin` 和 `obj` 是编译输出，`.check` 存放自检结果，`dist` 留给正式打包。请勿将本地构建覆盖到正在使用的绿色版目录。
+
 ## 构建与验证
 
-正式发布使用 .github/workflows/release.yml。推送形如 v1.1.0 的三段式版本标签后，GitHub Actions 在 Windows 构建、自检、签名并发布 ZIP 和版本清单。普通分支提交不发布。可在 releases/ 下添加与标签同名的 Markdown 更新说明。签名使用仓库 Actions Secret `FLYBOX_RELEASE_KEY`（ECDSA P-256，PKCS#8 Base64），私钥不可提交。只允许受信任的维护者修改发布流程和推送正式标签。更换公钥需先用旧密钥发布过渡版本。普通本地构建不带签名，不能直接安装更新。
+正式发布使用 [release.yml](.github/workflows/release.yml)。推送形如 v1.1.0 的三段式版本标签后，GitHub Actions 在 Windows 构建、自检、签名并发布 ZIP 和版本清单。普通分支提交不发布。可在 releases/ 下添加与标签同名的 Markdown 更新说明。签名使用仓库 Actions Secret `FLYBOX_RELEASE_KEY`（ECDSA P-256，PKCS#8 Base64），私钥不可提交。只允许受信任的维护者修改发布流程和推送正式标签。更换公钥需先用旧密钥发布过渡版本。普通本地构建不带签名，不能直接安装更新。
 
 在程序目录运行 `FlyBox.exe --verify-package` 可验证本地签名包，退出码 0 表示通过。运行 `FlyBox.exe --check-release .check\release` 会下载正式版到独立目录并验签，结果见 release.txt，不替换当前程序。
 
 需要 Windows x64 和 .NET 10 桌面运行时。使用支持 .NET 10 的 SDK 构建，首次还原需从 NuGet 获取 Microsoft.Diagnostics.Tracing.TraceEvent、NAudio.Wasapi 及依赖。分发时请保留整个发布目录。
 
 ```powershell
-dotnet publish -c Release -o dist\FlyBox
-Start-Process .\dist\FlyBox\FlyBox.exe -ArgumentList '--check .check' -Wait
+dotnet build FlyBox.slnx -c Release
+dotnet publish src/FlyBox/FlyBox.csproj -c Release -o obj\Preview\FlyBox
+Start-Process .\obj\Preview\FlyBox\FlyBox.exe -WindowStyle Hidden -ArgumentList '--check .check' -Wait
 Get-Content .check\checks.txt
-Start-Process .\dist\FlyBox\FlyBox.exe -ArgumentList '--check-network .check\snapshot.txt' -Wait
+Start-Process .\obj\Preview\FlyBox\FlyBox.exe -WindowStyle Hidden -ArgumentList '--check-network .check\snapshot.txt' -Wait
 Get-Content .check\snapshot.txt
 ```
 
@@ -114,16 +134,24 @@ Get-Content .check\snapshot.txt
 
 ### 解析器回归测试
 
-内置分享页解析逻辑位于 MediaLinks.cs。调整平台字段时，在 MediaChecks.Parser 中补充脱敏的最小结构样例，覆盖目标作品编号、图集顺序和缺失字段。MediaEngine.cs 负责网络和通用引擎，MediaDownload.cs 负责文件处理。应用本身不调用云端 AI，也不会自动修改或运行新的解析脚本。
+只修改解析器时，可单独编译和运行[离线样例](tests/Parsers/Cases/)。省略组名时运行全部，传入 `--list` 可列出组名。`Links` 覆盖通用链接规则。
+
+```powershell
+dotnet build src/Parsers/FlyBox.Parsers.csproj -c Release
+dotnet run --project tests/Parsers -c Release
+dotnet run --project tests/Parsers -c Release -- Douyin Twitter
+```
+
+`FlyBox.Parsers.dll` 随主程序发布，纳入同一份签名清单。内置平台规则变更随 FlyBox 升级生效。外部 yt-dlp 引擎仍可单独更新、回退。应用本身不调用云端 AI，也不会自动修改或运行新的解析脚本。
 
 普通自检包含离线页面样例和媒体界面渲染。以下额外测试使用本机安装的 yt-dlp 和 FFmpeg，测试输出保存在指定目录中。
 
 ```powershell
-Start-Process .\dist\FlyBox\FlyBox.exe -ArgumentList '--check-media .check\media local' -Wait
+Start-Process .\obj\Preview\FlyBox\FlyBox.exe -WindowStyle Hidden -ArgumentList '--check-media .check\media local' -Wait
 Get-Content .check\media\local.txt
-Start-Process .\dist\FlyBox\FlyBox.exe -ArgumentList '--check-media .check\media providers' -Wait
+Start-Process .\obj\Preview\FlyBox\FlyBox.exe -WindowStyle Hidden -ArgumentList '--check-media .check\media providers' -Wait
 Get-Content .check\media\providers.txt
-Start-Process .\dist\FlyBox\FlyBox.exe -ArgumentList '--check-media .check\media public' -Wait
+Start-Process .\obj\Preview\FlyBox\FlyBox.exe -WindowStyle Hidden -ArgumentList '--check-media .check\media public' -Wait
 Get-Content .check\media\public.txt
 ```
 

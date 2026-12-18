@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Version>1.1.0</Version>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ApplicationManifest>Assets/app.manifest</ApplicationManifest>
+    <!-- WPF creates the first HWND, so DPI awareness must be set in the native manifest. -->
+    <NoWarn>$(NoWarn);WFO0003</NoWarn>
+    <ApplicationIcon>Assets/FlyBox.ico</ApplicationIcon>
+    <DebugType>embedded</DebugType>
+    <NuGetAudit>false</NuGetAudit>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Parsers/FlyBox.Parsers.csproj" />
+    <!-- Keep the existing self-test commands available in portable releases. -->
+    <Compile Include="../../tests/SelfTests/**/*.cs" Link="SelfTests/%(RecursiveDir)%(Filename)%(Extension)" />
+    <Compile Include="../../tests/Parsers/Cases/**/*.cs" Link="SelfTests/Parsers/%(RecursiveDir)%(Filename)%(Extension)" />
+    <PackageReference Include="Microsoft.Diagnostics.Tracing.TraceEvent" Version="3.1.21" />
+    <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
+  </ItemGroup>
+</Project>
