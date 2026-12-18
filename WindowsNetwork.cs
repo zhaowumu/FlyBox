@@ -122,6 +122,16 @@ internal static class WindowsNetwork
         return adapters.ToArray();
     }
 
+    internal static List<SocketRow> LocalTcpRows()
+    {
+        List<SocketRow> rows = [];
+        Dictionary<int,string> names = [];
+        foreach (string core in new[] {"clash-win64","clash-win32"})
+            foreach (var p in Process.GetProcessesByName(core))
+                using (p) names[p.Id] = core;
+        ReadTable(rows,names,false,false);
+        return rows;
+    }
     public static SystemView Read(string? device)
     {
         Dictionary<int,string> names = [];

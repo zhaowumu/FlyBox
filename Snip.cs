@@ -9,15 +9,18 @@ namespace FlyBox;
 sealed class Snip : Form
 {
     readonly Bitmap frame;
+    readonly bool regionOnly;
+    public Rectangle? SelectedRegion { get; private set; }
     Point? anchor;
     Point current;
     Rectangle selection;
     public Bitmap? Result { get; private set; }
     public bool SaveFile { get; private set; }
 
-    public Snip(Rectangle desktop, Bitmap image)
+    public Snip(Rectangle desktop, Bitmap image, bool regionOnly = false)
     {
         frame = image;
+        this.regionOnly = regionOnly;
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.Manual;
         ShowInTaskbar = false;
@@ -77,7 +80,8 @@ sealed class Snip : Form
         anchor = null;
         Capture = false;
         if (selection.Width < 2 || selection.Height < 2) { Invalidate(); return; }
-        Result = frame.Clone(selection, frame.PixelFormat);
+        if (regionOnly) SelectedRegion = RectangleToScreen(selection);
+        else Result = frame.Clone(selection, frame.PixelFormat);
         SaveFile = ModifierKeys.HasFlag(Keys.Shift);
         Close();
     }
@@ -96,6 +100,8 @@ sealed class Snip : Form
         if (anchor != null) g.DrawRectangle(border, selection);
         string hint = anchor == null ? "拖动截图   ·   Esc 取消" :
             $"{selection.Width} × {selection.Height}     松开复制   ·   Shift 另存 PNG";
+        if (regionOnly) hint = anchor == null ? "拖选录制区域   ·   Esc 取消" :
+            $"{selection.Width} × {selection.Height}     松开开始录制";
         var size = TextRenderer.MeasureText(hint, label) + new Size(20, 12);
         var screen = Screen.FromPoint(PointToScreen(current)).Bounds;
         var area = RectangleToClient(screen);

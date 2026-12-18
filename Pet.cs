@@ -63,6 +63,24 @@ sealed class Pet : Window
     public event Action<Point>? Open;
     public event Action<Point>? Dropped;
 
+    readonly System.Windows.Shapes.Ellipse light = new() {
+        Width = 14, Height = 14, StrokeThickness = 2, Stroke = System.Windows.Media.Brushes.White,
+        Fill = System.Windows.Media.Brushes.SlateGray, IsHitTestVisible = false,
+        HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom,
+        Margin = new Thickness(0,0,8,10) };
+    readonly TextBlock status = new() { Margin = new Thickness(7), LineHeight = 21 };
+    public void ShowNetwork(Sample? sample, bool background)
+    {
+        var state = sample?.Status ?? (background ? "等待采样" : "监测已暂停");
+        light.Fill = state switch {
+            "异常" => System.Windows.Media.Brushes.Crimson,
+            "需留意" => System.Windows.Media.Brushes.DarkOrange,
+            "未发现冲突" => System.Windows.Media.Brushes.MediumSeaGreen,
+            _ => System.Windows.Media.Brushes.SlateGray };
+        status.Text = sample == null ? state : $"网络 · {state}   {sample.At:HH:mm:ss}\n{sample.Summary}\n系统代理 · {sample.Report.SystemProxy}" +
+            (sample.Report.Warnings == 0 ? "" : "\n" + sample.Report.Issues[0].Title);
+    }
+
     public Pet()
     {
         Width = Height = 102;
@@ -73,7 +91,9 @@ sealed class Pet : Window
         Topmost = AllowsTransparency = true;
         Background = System.Windows.Media.Brushes.Transparent;
         Cursor = Cursors.Hand;
-        Content = fox;
+        Content = new Grid { Children = { fox, light } };
+        ToolTip = new ToolTip { Content = status, Placement = System.Windows.Controls.Primitives.PlacementMode.Left };
+        ToolTipService.SetShowDuration(this, 30000);
         timer.Tick += (_, _) =>
         {
             double t = clock.Elapsed.TotalSeconds;

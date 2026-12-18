@@ -3,12 +3,12 @@
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:FlyBox"
  Title="FlyBox" WindowStyle="None" ResizeMode="NoResize" SizeToContent="WidthAndHeight"
  Background="Transparent" AllowsTransparency="True" Topmost="True" ShowInTaskbar="False"
- FontFamily="Microsoft YaHei UI" FontSize="13" Foreground="#232C39"
+ FontFamily="Microsoft YaHei UI" FontSize="13" Foreground="{DynamicResource InkBrush}"
  UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
  <Window.Resources>
   <Style TargetType="Button">
    <Setter Property="BorderThickness" Value="0"/>
-   <Setter Property="Foreground" Value="#344252"/>
+   <Setter Property="Foreground" Value="{DynamicResource SecondaryBrush}"/>
    <Setter Property="Background" Value="Transparent"/>
    <Setter Property="Cursor" Value="Hand"/>
    <Setter Property="Padding" Value="10,8"/>
@@ -21,9 +21,9 @@
        </Border>
       </Border>
       <ControlTemplate.Triggers>
-       <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Over" Property="Background" Value="#100B2438"/></Trigger>
-       <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Over" Property="Background" Value="#18007D71"/></Trigger>
-       <Trigger Property="IsPressed" Value="True"><Setter TargetName="Over" Property="Background" Value="#220B2438"/></Trigger>
+       <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Over" Property="Background" Value="{DynamicResource OverBrush}"/></Trigger>
+       <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Over" Property="Background" Value="{DynamicResource PressedBrush}"/></Trigger>
+       <Trigger Property="IsPressed" Value="True"><Setter TargetName="Over" Property="Background" Value="{DynamicResource PressedBrush}"/></Trigger>
        <Trigger Property="IsEnabled" Value="False"><Setter TargetName="B" Property="Opacity" Value=".48"/></Trigger>
       </ControlTemplate.Triggers>
      </ControlTemplate>
@@ -31,11 +31,11 @@
    </Setter>
   </Style>
   <Style x:Key="Small" TargetType="TextBlock">
-   <Setter Property="FontSize" Value="12"/><Setter Property="Foreground" Value="#657381"/>
+   <Setter Property="FontSize" Value="12"/><Setter Property="Foreground" Value="{DynamicResource MutedBrush}"/>
    <Setter Property="TextWrapping" Value="Wrap"/><Setter Property="LineHeight" Value="19"/>
   </Style>
   <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-   <Setter Property="Background" Value="#10796F"/><Setter Property="Foreground" Value="White"/>
+   <Setter Property="Background" Value="{DynamicResource PrimaryBrush}"/><Setter Property="Foreground" Value="White"/>
    <Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Padding" Value="12,11"/>
   </Style>
   <Style TargetType="Path">
@@ -43,7 +43,7 @@
    <Setter Property="StrokeStartLineCap" Value="Round"/><Setter Property="StrokeEndLineCap" Value="Round"/>
   </Style>
  </Window.Resources>
- <Border x:Name="Card" Margin="18" Width="328" Padding="12,10,12,9" Background="#FFFEFC" CornerRadius="20" BorderBrush="#DFE4E8" BorderThickness="1">
+ <Border x:Name="Card" Margin="18" Width="328" Padding="12,10,12,9" Background="{DynamicResource SheetBrush}" CornerRadius="20" BorderBrush="{DynamicResource OutlineBrush}" BorderThickness="1">
   <Border.Effect><DropShadowEffect BlurRadius="16" ShadowDepth="4" Color="#182839" Opacity=".17"/></Border.Effect>
   <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
   <StackPanel>
@@ -53,53 +53,72 @@
      <TextBlock Text="FlyBox" FontFamily="Segoe UI" FontSize="20" FontWeight="Bold" VerticalAlignment="Center" Margin="7,0,0,2"/>
     </StackPanel>
     <Button x:Name="HeadAction" HorizontalAlignment="Right" Click="Navigate" ToolTip="偏好设置">
-     <Path x:Name="HeadIcon" Stroke="#687580" Data="M0 4H4 M10 4H18 M7 1A3 3 0 1 0 7 7A3 3 0 1 0 7 1 M0 14H9 M15 14H18 M12 11A3 3 0 1 0 12 17A3 3 0 1 0 12 11"/>
+     <Path x:Name="HeadIcon" Stroke="{DynamicResource MutedBrush}" Data="M0 4H4 M10 4H18 M7 1A3 3 0 1 0 7 7A3 3 0 1 0 7 1 M0 14H9 M15 14H18 M12 11A3 3 0 1 0 12 17A3 3 0 1 0 12 11"/>
     </Button>
    </Grid>
    <StackPanel x:Name="Home">
     <Button Click="CaptureRegion" HorizontalContentAlignment="Stretch" Padding="10,11">
      <Grid>
-      <Border HorizontalAlignment="Left" Width="42" Height="42" Background="#FFEBDC" CornerRadius="13">
-       <Path Stroke="#D56223" HorizontalAlignment="Center" VerticalAlignment="Center" Data="M6 1H3Q1 1 1 3V6 M15 1H18Q20 1 20 3V6 M1 15V18Q1 20 3 20H6 M15 20H18Q20 20 20 18V15 M6 7H15V14H6Z"/>
+      <Border HorizontalAlignment="Left" Width="42" Height="42" Background="{DynamicResource OrangeSoftBrush}" CornerRadius="13">
+       <Path Stroke="{DynamicResource OrangeBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" Data="M6 1H3Q1 1 1 3V6 M15 1H18Q20 1 20 3V6 M1 15V18Q1 20 3 20H6 M15 20H18Q20 20 20 18V15 M6 7H15V14H6Z"/>
       </Border>
       <StackPanel Margin="54,0,0,0" VerticalAlignment="Center">
        <TextBlock Text="区域截图" FontWeight="SemiBold" FontSize="15"/>
        <TextBlock Text="拖选后复制到剪贴板" Style="{StaticResource Small}" Margin="0,2,0,0"/>
       </StackPanel>
-      <Border Background="#F0F2F4" Padding="7,4" CornerRadius="6" HorizontalAlignment="Right" VerticalAlignment="Center">
-       <TextBlock x:Name="KeysLabel" Text="Ctrl + Alt + A" FontSize="12" Foreground="#586575" FontFamily="Segoe UI"/>
+      <Border Background="{DynamicResource SoftBrush}" Padding="7,4" CornerRadius="6" HorizontalAlignment="Right" VerticalAlignment="Center">
+       <TextBlock x:Name="KeysLabel" MaxWidth="96" TextTrimming="CharacterEllipsis" Text="Alt + A" FontSize="12" Foreground="{DynamicResource SecondaryBrush}" FontFamily="Segoe UI"/>
       </Border>
+     </Grid>
+    </Button>
+    <Button Click="Record" HorizontalContentAlignment="Stretch" Padding="10,11">
+     <Grid>
+      <Border HorizontalAlignment="Left" Width="42" Height="42" Background="{DynamicResource RoseSoftBrush}" CornerRadius="13">
+       <Path Stroke="{DynamicResource DangerBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" Data="M2 2H12Q14 2 14 4V14Q14 16 12 16H2Q0 16 0 14V4Q0 2 2 2Z M14 7L21 3V15L14 11"/>
+      </Border>
+      <StackPanel Margin="54,0,0,0" VerticalAlignment="Center">
+       <TextBlock Text="屏幕录制" FontWeight="SemiBold" FontSize="15"/>
+       <TextBlock Text="录屏、回放与历史" Style="{StaticResource Small}" Margin="0,2,0,0"/>
+      </StackPanel>
+      <Border Background="{DynamicResource SoftBrush}" Padding="7,4" CornerRadius="6" HorizontalAlignment="Right" VerticalAlignment="Center">
+       <TextBlock x:Name="RecordKeys" Text="Ctrl+Alt+F8" MaxWidth="96" TextTrimming="CharacterEllipsis" FontSize="12" Foreground="{DynamicResource SecondaryBrush}" FontFamily="Segoe UI"/>
+      </Border>
+     </Grid>
+    </Button>
+    <Button Click="Media" HorizontalContentAlignment="Stretch" Padding="10,11">
+     <Grid>
+      <Border HorizontalAlignment="Left" Width="42" Height="42" Background="{DynamicResource PurpleSoftBrush}" CornerRadius="13">
+       <Path Stroke="{DynamicResource PurpleBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" Data="M10 0V14 M4 8L10 14L16 8 M1 14V19H19V14"/>
+      </Border>
+      <StackPanel Margin="54,0,25,0" VerticalAlignment="Center">
+       <TextBlock Text="媒体下载" FontWeight="SemiBold" FontSize="15"/>
+       <TextBlock Text="解析分享链接、视频与图集" Style="{StaticResource Small}" Margin="0,2,0,0"/>
+      </StackPanel>
+      <Path Stroke="{DynamicResource MutedBrush}" Data="M0 0L5 5L0 10" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,7,0"/>
      </Grid>
     </Button>
     <Button Click="Network" HorizontalContentAlignment="Stretch" Padding="10,11">
      <Grid>
-      <Border HorizontalAlignment="Left" Width="42" Height="42" Background="#DDF5EF" CornerRadius="13">
-       <Path Stroke="#0F8574" HorizontalAlignment="Center" VerticalAlignment="Center" Data="M10 0L19 4V10Q19 16 10 21Q1 16 1 10V4Z M6 10L9 13L14 7"/>
+      <Border HorizontalAlignment="Left" Width="42" Height="42" Background="{DynamicResource AccentSoftBrush}" CornerRadius="13">
+       <Path Stroke="{DynamicResource AccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" Data="M10 0L19 4V10Q19 16 10 21Q1 16 1 10V4Z M6 10L9 13L14 7"/>
       </Border>
       <StackPanel Margin="54,0,25,0" VerticalAlignment="Center">
        <TextBlock Text="网络管理中心" FontWeight="SemiBold" FontSize="15"/>
        <TextBlock x:Name="Summary" Text="应用流向与代理冲突检测" Style="{StaticResource Small}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
       </StackPanel>
-      <Path Stroke="#8694A0" Data="M0 0L5 5L0 10" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,7,0"/>
+      <Path Stroke="{DynamicResource MutedBrush}" Data="M0 0L5 5L0 10" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,7,0"/>
      </Grid>
     </Button>
-    <Border Height="1" Background="#E8EBED" Margin="8,9,8,6"/>
+    <Border Height="1" Background="{DynamicResource OutlineBrush}" Margin="8,9,8,6"/>
     <Grid>
      <Button Click="TogglePet" HorizontalAlignment="Left">
       <StackPanel Orientation="Horizontal">
-       <Path Stroke="#677485" Data="M0 6Q8 -5 16 6Q8 17 0 6 M8 3.5A2.5 2.5 0 1 0 8 8.5A2.5 2.5 0 1 0 8 3.5" VerticalAlignment="Center"/>
+       <Path Stroke="{DynamicResource MutedBrush}" Data="M0 6Q8 -5 16 6Q8 17 0 6 M8 3.5A2.5 2.5 0 1 0 8 8.5A2.5 2.5 0 1 0 8 3.5" VerticalAlignment="Center"/>
        <TextBlock x:Name="PetLabel" Text="隐藏桌宠" Margin="7,0,0,0"/>
       </StackPanel>
      </Button>
-     <Button Content="退出" Foreground="#647280" HorizontalAlignment="Right" Click="Quit"/>
+     <Button Content="退出" Foreground="{DynamicResource MutedBrush}" HorizontalAlignment="Right" Click="Quit"/>
     </Grid>
-   </StackPanel>
-   <StackPanel x:Name="Preferences" Visibility="Collapsed" Margin="10,4">
-    <TextBlock Text="截图设置" FontSize="17" FontWeight="Bold"/>
-    <CheckBox x:Name="AutoSave" Margin="0,16,0,6" Content="复制时自动保存 PNG" Click="ChangeSave"/>
-    <TextBlock Text="也可以在松开鼠标时按住 Shift 单次保存。" Style="{StaticResource Small}"/>
-    <Button Background="#F0F3F5" Content="打开截图文件夹" Margin="0,12" Click="OpenFolder"/>
-    <TextBlock Text="拖动小狐狸可以调整位置。隐藏后，点击任务栏托盘里的狐狸图标即可打开工具盒。" Style="{StaticResource Small}"/>
    </StackPanel>
   </StackPanel>
   </ScrollViewer>

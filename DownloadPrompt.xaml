@@ -1,0 +1,46 @@
+<Window x:Class="FlyBox.DownloadPrompt"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:FlyBox"
+ WindowStyle="None" ResizeMode="NoResize" ShowActivated="False" ShowInTaskbar="False"
+ Width="374" Height="172" Background="Transparent" AllowsTransparency="True" Topmost="True"
+ Title="FlyBox · 下载提示" FontFamily="Microsoft YaHei UI" FontSize="13" Foreground="{DynamicResource InkBrush}"
+ TextOptions.TextFormattingMode="Display" UseLayoutRounding="True">
+ <Window.Resources>
+  <Style TargetType="Button">
+   <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Padding" Value="15,9"/>
+   <Setter Property="Foreground" Value="{DynamicResource SecondaryBrush}"/>
+   <Setter Property="Background" Value="{DynamicResource SoftBrush}"/>
+   <Setter Property="Template">
+    <Setter.Value><ControlTemplate TargetType="Button">
+     <Border CornerRadius="9" x:Name="Face" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+      <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center"/>
+     </Border>
+     <ControlTemplate.Triggers>
+      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Face" Property="Opacity" Value="0.8"/></Trigger>
+      <Trigger Property="IsPressed" Value="True"><Setter TargetName="Face" Property="Opacity" Value="0.62"/></Trigger>
+     </ControlTemplate.Triggers>
+    </ControlTemplate></Setter.Value>
+   </Setter>
+  </Style>
+ </Window.Resources>
+ <Grid x:Name="Surface" Width="374" Height="172">
+  <Border Margin="12" Background="{DynamicResource SheetBrush}" CornerRadius="18" BorderBrush="{DynamicResource OutlineBrush}" BorderThickness="1" Padding="17,14">
+   <Border.Effect><DropShadowEffect ShadowDepth="3" BlurRadius="12" Color="#152D3A" Opacity="0.18"/></Border.Effect>
+   <Grid>
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <DockPanel>
+     <local:Fox Width="29" Height="29" Margin="0,0,7,0"/>
+     <TextBlock VerticalAlignment="Center" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" Text="FlyBox   ·   媒体下载"/>
+     <TextBlock x:Name="SourceLabel" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" TextAlignment="Right" Foreground="{DynamicResource MutedBrush}" FontSize="12" Margin="12,0,0,0"/>
+    </DockPanel>
+    <TextBlock Grid.Row="1" x:Name="Question" FontWeight="SemiBold" FontSize="16" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+    <DockPanel Grid.Row="2">
+     <Button x:Name="SaveNow" DockPanel.Dock="Right" Margin="8,0,0,0" Content="立即下载" Background="{DynamicResource PrimaryBrush}" Foreground="White" FontWeight="SemiBold" Click="Download"/>
+     <Button x:Name="Preview" DockPanel.Dock="Right" Content="选择格式" Click="Choose"/>
+     <Button x:Name="Skip" Content="忽略" HorizontalAlignment="Left" Background="Transparent" Padding="5,9" Foreground="{DynamicResource MutedBrush}" Click="Ignore"/>
+    </DockPanel>
+   </Grid>
+  </Border>
+ </Grid>
+</Window>

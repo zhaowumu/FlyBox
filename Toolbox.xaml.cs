@@ -1,8 +1,5 @@
 using System;
-using System.Diagnostics;
-using System.IO;
 using System.Windows;
-using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using Point = System.Drawing.Point;
@@ -13,21 +10,19 @@ namespace FlyBox;
 public partial class Toolbox : Window
 {
     readonly App app;
-    readonly Geometry settingsIcon;
     Point anchor;
 
     internal Toolbox(App owner)
     {
         InitializeComponent();
         app = owner;
-        settingsIcon = HeadIcon.Data;
-        AutoSave.IsChecked = app.Settings.AutoSave;
-        KeysLabel.Text = app.HotkeyLabel ?? "快捷键占用";
         Deactivated += (_, _) => Hide();
         PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) Hide(); };
         SizeChanged += (_, _) => { if (IsVisible) Place(); };
     }
 
+    void Media(object sender, RoutedEventArgs e) => app.ShowMedia();
+    void Record(object sender, RoutedEventArgs e) => app.ShowRecorder();
     void Network(object sender, RoutedEventArgs e)
     {
         Hide();
@@ -44,10 +39,19 @@ public partial class Toolbox : Window
         this.MoveTo(Desktop.Clamp(new Point(anchor.X - box.Width / 2, y), area, box.Width, box.Height));
     }
 
+    internal void SetScreenshotKey(bool active)
+    {
+        var key=app.Settings.ScreenshotKey;
+        var display=key=="Alt+A"?"Alt + A":key;
+        KeysLabel.Text = string.IsNullOrEmpty(key) ? "未设置" : active ? display : display+" 未接管";
+        KeysLabel.ToolTip = string.IsNullOrEmpty(key) ? "在偏好设置中设置截图快捷键" : active ? key+" 由 FlyBox 截图" :
+            key+" 暂不可用，可能已被微信等程序占用。释放后 FlyBox 将自动接管，仍可点击此处截图。";
+    }
+
     internal void Reveal(Point p)
     {
+        RecordKeys.Text = app.RecordKeyLabel;
         anchor = p;
-        ShowPage(Home);
         PetLabel.Text = app.Settings.Hidden ? "显示桌宠" : "隐藏桌宠";
         Opacity = 0;
         Show();
@@ -58,34 +62,8 @@ public partial class Toolbox : Window
         Desktop.SetForegroundWindow(this.Handle());
     }
 
-    internal void ShowPage(StackPanel page)
-    {
-        foreach (var child in new[] { Home, Preferences })
-            child.Visibility = child == page ? Visibility.Visible : Visibility.Collapsed;
-        HeadIcon.Data = page == Home ? settingsIcon : Geometry.Parse("M16 8H0 M7 1L0 8L7 15");
-        HeadAction.ToolTip = page == Home ? "偏好设置" : "返回";
-    }
-
-    void Navigate(object sender, RoutedEventArgs e)
-    {
-        ShowPage(Home.IsVisible ? Preferences : Home);
-    }
-    void Quit(object sender, RoutedEventArgs e) => app.Shutdown();
+    void Navigate(object sender,RoutedEventArgs e) => app.ShowPreferences();
+    void Quit(object sender, RoutedEventArgs e) => app.Quit();
     void CaptureRegion(object sender, RoutedEventArgs e) => app.Capture();
     void TogglePet(object sender, RoutedEventArgs e) { Hide(); app.TogglePet(); }
-    void ChangeSave(object sender, RoutedEventArgs e)
-    {
-        app.Settings.AutoSave = AutoSave.IsChecked == true;
-        app.Save();
-    }
-
-    void OpenFolder(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            Directory.CreateDirectory(App.Pictures);
-            Process.Start(new ProcessStartInfo(App.Pictures) { UseShellExecute = true });
-        }
-        catch { app.Notify("无法打开截图文件夹。"); }
-    }
 }
