@@ -7,7 +7,7 @@
     <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
     <ApplicationManifest>Assets/app.manifest</ApplicationManifest>
-    <!-- WPF creates the first HWND, so DPI awareness must be set in the native manifest. -->
+    <!-- 由 WPF 创建首个窗口句柄，因此需要在应用清单中声明 DPI 感知模式。 -->
     <NoWarn>$(NoWarn);WFO0003</NoWarn>
     <ApplicationIcon>Assets/FlyBox.ico</ApplicationIcon>
     <DebugType>embedded</DebugType>
@@ -15,7 +15,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Parsers/FlyBox.Parsers.csproj" />
-    <!-- Keep the existing self-test commands available in portable releases. -->
+    <!-- 绿色版仍可使用原有的自检命令。 -->
     <Compile Include="../../tests/SelfTests/**/*.cs" Link="SelfTests/%(RecursiveDir)%(Filename)%(Extension)" />
     <Compile Include="../../tests/Parsers/Cases/**/*.cs" Link="SelfTests/Parsers/%(RecursiveDir)%(Filename)%(Extension)" />
     <PackageReference Include="Microsoft.Diagnostics.Tracing.TraceEvent" Version="3.1.21" />

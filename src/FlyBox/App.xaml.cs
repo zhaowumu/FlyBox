@@ -22,7 +22,7 @@ public partial class App : Application
     internal Preferences Settings { get; private set; } = new();
     AppUpdates? updates;
     internal AppUpdates Updates=>updates??=new(this);
-    internal bool CanRestart(bool automatic)=>!capturing && !Dispatcher.HasShutdownStarted &&
+    internal bool CanRestart(bool automatic)=>!capturing && !Dispatcher.HasShutdownStarted && !Components.Installing &&
         recorder?.Active!=true && recorder?.IsVisible!=true && recorder?.InstallButton.IsEnabled!=false &&
         media?.BlocksRestart!=true && media?.IsVisible!=true && network?.IsVisible!=true &&
         !NetworkWindow.Installing && Monitor.SystemMeter.Enabled==false && menu?.IsVisible!=true &&
@@ -85,6 +85,11 @@ public partial class App : Application
     {
         ShowMedia();
         media?.AcceptLinks(links,quick);
+    }
+    internal void RefreshComponentStatus()
+    {
+        media?.RefreshTools();
+        recorder?.RefreshStatus();
     }
     internal void ShowMedia()
     {

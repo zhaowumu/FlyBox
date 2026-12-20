@@ -92,13 +92,27 @@ public partial class MediaWindow : Window
         await Task.WhenAll(jobs.Select(j=>j.Running));
     }
 
-    string Version => engine.Ready ? FileVersionInfo.GetVersionInfo(engine.Exe).FileVersion ?? "已安装" : "未安装";
-    void RefreshTools()
+    internal void RefreshTools()
     {
-        Tools.Text=$"yt-dlp   {Version}\nFFmpeg   {(engine.FFmpeg==null?"未安装":"可用")}";
-        EngineInfo.Text=Tools.Text.Replace("\n","       ·       ");
+        var status=Components.Check(engine);
+        bool cookiesActive=options.UseCookies && CookieStore.ValidFile(options.CookieFile);
+        Tools.Text=$"yt-dlp   {(status.HasYtDlp?status.YtDlpVersion:"未安装")}\nFFmpeg   {(status.HasFFmpeg?"可用":"未安装")}"+(cookiesActive?"\nCookie   已启用":"");
+        EngineInfo.Text=$"yt-dlp   {(status.HasYtDlp?status.YtDlpVersion:"未安装")}       ·       FFmpeg   {(status.HasFFmpeg?"可用":"未安装")}";
         Location.Text=options.Folder;
         RollbackButton.IsEnabled=engine.CanRollback;
+        bool missing=!status.Ready;
+        ComponentBanner.Visibility=missing?Visibility.Visible:Visibility.Collapsed;
+        InstallMissingButton.Visibility=missing?Visibility.Visible:Visibility.Collapsed;
+        if(missing) ComponentBannerText.Text=$"缺少必需组件：{string.Join("、",status.Missing)}，安装后即可正常解析和导出媒体。";
+        RefreshCookies();
+    }
+    void RefreshCookies()
+    {
+        bool hasFile=CookieStore.ValidFile(options.CookieFile);
+        if(!hasFile && options.UseCookies) options.UseCookies=false;
+        UseCookiesCheck.IsChecked=options.UseCookies && hasFile;
+        CookieInfo.Text=hasFile ? CookieStore.Describe(options.CookieFile) : "未导入 Cookie，当前以游客模式解析公开作品。";
+        ClearCookiesButton.IsEnabled=hasFile;
     }
 
     void Navigate(object sender,RoutedEventArgs e)
@@ -144,6 +158,8 @@ public partial class MediaWindow : Window
         if(parsing!=null) { parsing.Cancel(); return; }
         Input.Clear();
         items.Clear();
+        EmptyTitle.Text="等待解析";
+        EmptyHint.Text="确认作品和画质后再下载，也可以逐张选择图片。";
         UpdateResults();
         Status.Text="已清空输入和解析结果。";
     }
@@ -156,9 +172,12 @@ public partial class MediaWindow : Window
     void UpdateResults()
     {
         Empty.Visibility=items.Count>0 ? Visibility.Collapsed : Visibility.Visible;
-        DownloadButton.IsEnabled=items.Count>0 && !updating;
+        int selected=items.Count(i=>i.Selected);
+        DownloadButton.IsEnabled=selected>0 && !updating;
+        DownloadButton.Content=selected>0 ? $"下载所选 ({selected})" : "下载所选";
         ResultHeading.Text=items.Count>0?$"解析结果   ·   {items.Count} 项":"解析结果";
     }
+    void SelectionChanged(object sender,RoutedEventArgs e) => UpdateResults();
     internal void Append(IEnumerable<MediaItem> results)
     {
         foreach(var item in results) items.Add(item);
@@ -212,16 +231,14 @@ public partial class MediaWindow : Window
         parsing=cancel;
         Status.ToolTip=null;
         ParseButton.Content="停止解析";
-        if(!fromClipboard)
+        EmptyTitle.Text="正在解析链接…";
+        EmptyHint.Text="正在获取作品信息，请稍候（点击「停止解析」可取消）。";
+        items.Clear();
+        UpdateResults();
+        if(fromClipboard)
         {
-            items.Clear();
-            UpdateResults();
-        }
-        else
-        {
-            Home.IsChecked=true;
-            if(string.IsNullOrWhiteSpace(Input.Text) && !quick)
-                Input.Text=string.Join(Environment.NewLine,urls.Select(u=>u.AbsoluteUri));
+            Input.Text=string.Join(Environment.NewLine,urls.Select(u=>u.AbsoluteUri));
+            if(!quick) Home.IsChecked=true;
         }
         List<MediaItem> received=[];
         var seen=new HashSet<string>(StringComparer.Ordinal);
@@ -232,14 +249,16 @@ public partial class MediaWindow : Window
             foreach(var url in urls)
             {
                 if(cancel.IsCancellationRequested) break;
-                Status.Text=$"正在解析 {++index} / {urls.Length}   ·   {MediaLinks.Site(url)}";
+                var site=MediaLinks.Site(url);
+                Status.Text=$"正在解析 {++index} / {urls.Length}   ·   {site}";
+                EmptyHint.Text=$"正在获取 {site} 作品信息（{index} / {urls.Length}）…";
                 try
                 {
                     var result=await Task.Run(()=>engine.Resolve(url,cancel.Token));
                     if(cancel.IsCancellationRequested) break;
                     var unique=result.Where(item=>seen.Add(item.Identity)).ToArray();
                     received.AddRange(unique);
-                    if(!fromClipboard) Append(unique);
+                    Append(unique);
                     Report(url,"解析",result.First().Source+" 成功");
                 }
                 catch(Exception ex)
@@ -247,10 +266,20 @@ public partial class MediaWindow : Window
                     if(cancel.IsCancellationRequested) break;
                     var error=MediaEngine.Describe(ex);
                     Report(url,"解析",error);
-                    errors.Add($"第 {index} 条 · {MediaLinks.Site(url)}   {error}");
+                    errors.Add($"第 {index} 条 · {site}   {error}");
                 }
             }
-            Status.Text=(cancel.IsCancellationRequested?"已停止。":"")+$"共 {received.Count} 项，失败 {errors.Count} 条。"+errors.FirstOrDefault();
+            if(errors.Count>0 && received.Count==0)
+            {
+                EmptyTitle.Text="解析失败";
+                EmptyHint.Text=errors[0];
+            }
+            else
+            {
+                EmptyTitle.Text="等待解析";
+                EmptyHint.Text="确认作品和画质后再下载，也可以逐张选择图片。";
+            }
+            Status.Text=(cancel.IsCancellationRequested?"已停止。":"")+$"共 {received.Count} 项，失败 {errors.Count} 条。"+(errors.Count>0?" "+errors[0]:"");
             Status.ToolTip=errors.Count>0 ? string.Join("\n",errors) : null;
             if(!fromClipboard || cancel.IsCancellationRequested || received.Count==0) return;
             if(quick && received.Count==1 && urls.Length==1 && engine.FFmpeg!=null)
@@ -258,17 +287,21 @@ public partial class MediaWindow : Window
                 EnqueueItems(received,ExportKind.Video,0);
                 return;
             }
-            // Keep existing results and drafts. Only the newly accepted batch is selected.
-            foreach(var item in items) item.Selected=false;
-            foreach(var item in received.AsEnumerable().Reverse()) items.Insert(0,item);
-            Results.Items.Refresh();
-            Results.ScrollIntoView(received[0]);
-            UpdateResults();
             Home.IsChecked=true;
+            Results.ScrollIntoView(received[0]);
             if(quick && received.Count>1) Status.Text=$"此链接含 {received.Count} 项，请确认选择后下载。";
-            else if(engine.FFmpeg==null) Status.Text="已解析，请先在「引擎与设置」查看 FFmpeg 安装提示。";
+            else if(engine.FFmpeg==null) Status.Text="已解析，请先点击上方「一键安装」补齐 FFmpeg。";
         }
-        finally { parsing=null; ParseButton.Content="开始解析"; }
+        finally
+        {
+            parsing=null;
+            ParseButton.Content="开始解析";
+            if(items.Count==0 && EmptyTitle.Text=="正在解析链接…")
+            {
+                EmptyTitle.Text="等待解析";
+                EmptyHint.Text="确认作品和画质后再下载，也可以逐张选择图片。";
+            }
+        }
     }
 
     void SelectAll(object sender,RoutedEventArgs e)
@@ -276,6 +309,7 @@ public partial class MediaWindow : Window
         var check=items.Any(i=>!i.Selected);
         foreach(var i in items) i.Selected=check;
         Results.Items.Refresh();
+        UpdateResults();
     }
 
     void Enqueue(object sender,RoutedEventArgs e)
@@ -284,9 +318,16 @@ public partial class MediaWindow : Window
     void EnqueueItems(IEnumerable<MediaItem> selected,ExportKind format,int quality)
     {
         if(updating || lifetime.IsCancellationRequested) return;
-        if(engine.FFmpeg==null) { Settings.IsChecked=true; Status.Text="请先安装 FFmpeg，用于校验和导出文件。"; return; }
-        int added=0,skipped=0,duplicates=0;
-        foreach(var item in selected)
+        var list=selected.ToArray();
+        if(list.Length==0) { Status.Text="请先勾选要下载的项目。"; return; }
+        if(engine.FFmpeg==null)
+        {
+            RefreshTools();
+            Status.Text="缺少 FFmpeg，请先点击上方「一键安装」补齐组件。";
+            return;
+        }
+        int added=0,resumed=0,inQueue=0,skipped=0,duplicates=0;
+        foreach(var item in list)
         {
             var kind=format;
             if(item.Photo && kind==ExportKind.Video) kind=ExportKind.Photo;
@@ -294,8 +335,13 @@ public partial class MediaWindow : Window
             { skipped++; continue; }
             int height=kind==ExportKind.Video ? quality switch {1=>1080,2=>720,_=>0} : 0;
             var request=new MediaRequest(item,kind,height,options.Folder);
-            if(jobs.Any(j=>!j.Ended && j.Request.Id==request.Id) ||
-                saved.Any(s=>s.Id==request.Id && Path.GetDirectoryName(s.File)==options.Folder && File.Exists(s.File)))
+            if(jobs.FirstOrDefault(j=>!j.Ended && j.Request.Id==request.Id) is { } existing)
+            {
+                if(existing.Stop==null) { Start(existing); resumed++; }
+                else inQueue++;
+                continue;
+            }
+            if(saved.Any(s=>s.Id==request.Id && Path.GetDirectoryName(s.File)==options.Folder && File.Exists(s.File)))
             { duplicates++; continue; }
             var job=new Job(request,engine);
             jobs.Add(job);
@@ -309,9 +355,28 @@ public partial class MediaWindow : Window
             Start(job);
             added++;
         }
-        if(added>0) Queue.IsChecked=true;
-        Status.Text=$"加入队列 {added} 项，跳过重复 {duplicates} 项，格式不适用 {skipped} 项。";
         RefreshQueue();
+        if(added>0 || resumed>0 || inQueue>0)
+        {
+            Queue.IsChecked=true;
+            List<string> parts=[];
+            if(added>0) parts.Add($"加入队列 {added} 项");
+            if(resumed>0) parts.Add($"继续/重试 {resumed} 项");
+            if(inQueue>0) parts.Add($"已在队列中 {inQueue} 项");
+            if(duplicates>0) parts.Add($"已下载跳过 {duplicates} 项");
+            if(skipped>0) parts.Add($"格式不适用 {skipped} 项");
+            Status.Text=string.Join("，",parts)+"。";
+        }
+        else if(duplicates>0)
+        {
+            History.IsChecked=true;
+            RefreshHistory();
+            Status.Text=$"所选 {duplicates} 项已下载过，已为你打开下载历史（可直接定位文件，或更换格式/画质重新下载）。";
+        }
+        else if(skipped>0)
+        {
+            Status.Text="所选格式不适用于当前作品（例如图片不能导出 MP3/GIF，或作品没有封面），请更换导出格式。";
+        }
     }
 
     void Cancel(Job job)
@@ -502,6 +567,62 @@ public partial class MediaWindow : Window
         app.Save();
         Status.Text="网络设置已保存。";
     }
+    void ToggleCookies(object sender,RoutedEventArgs e)
+    {
+        bool enabled=UseCookiesCheck.IsChecked==true;
+        if(enabled && !CookieStore.ValidFile(options.CookieFile))
+        {
+            UseCookiesCheck.IsChecked=false;
+            Status.Text="请先点击「从剪贴板导入」或「选择 cookies.txt」。";
+            return;
+        }
+        options.UseCookies=enabled;
+        app.Save();
+        RefreshTools();
+        Status.Text=enabled?"已启用本机 Cookie，后续解析和下载将自动携带。":"已关闭 Cookie，恢复游客模式。";
+    }
+    void ImportCookiesClipboard(object sender,RoutedEventArgs e)
+    {
+        string text;
+        try { text=Clipboard.GetText(); }
+        catch { Status.Text="剪贴板正忙，请重试。"; return; }
+        var (ok,message,_)=CookieStore.ImportText(app.Root,text);
+        if(!ok) { Status.Text=message; return; }
+        options.CookieFile=CookieStore.FilePath(app.Root);
+        options.UseCookies=true;
+        app.Save();
+        RefreshTools();
+        Status.Text=message+" 已自动启用。";
+    }
+    void ImportCookiesFile(object sender,RoutedEventArgs e)
+    {
+        var picker=new Microsoft.Win32.OpenFileDialog
+        {
+            Title="选择 cookies.txt 文件",
+            Filter="Cookie 文件 (*.txt)|*.txt|所有文件 (*.*)|*.*"
+        };
+        if(picker.ShowDialog(this)!=true) return;
+        try
+        {
+            var (ok,message,_)=CookieStore.ImportFile(app.Root,picker.FileName);
+            if(!ok) { Status.Text=message; return; }
+            options.CookieFile=CookieStore.FilePath(app.Root);
+            options.UseCookies=true;
+            app.Save();
+            RefreshTools();
+            Status.Text=message+" 已自动启用。";
+        }
+        catch { Status.Text="无法读取所选 Cookie 文件，请检查权限或文件格式。"; }
+    }
+    void ClearCookies(object sender,RoutedEventArgs e)
+    {
+        CookieStore.Clear(app.Root,options.CookieFile);
+        options.CookieFile=null;
+        options.UseCookies=false;
+        app.Save();
+        RefreshTools();
+        Status.Text="已清空本地 Cookie 并恢复游客模式。";
+    }
 
     bool CanUpdate()
     {
@@ -513,12 +634,32 @@ public partial class MediaWindow : Window
     {
         if(!CanUpdate()) return;
         updating=true;
-        EngineActions.IsEnabled=false;
+        EngineActions.IsEnabled=InstallMissingBannerButton.IsEnabled=false;
         Status.Text="正在获取官方发布信息并校验引擎…";
         bool nightly=((Button)sender).Tag as string=="nightly";
         try { Status.Text=await Task.Run(()=>engine.Update(nightly,lifetime.Token)); }
         catch(Exception ex) { Status.Text=MediaEngine.Describe(ex); }
-        finally { updating=false; EngineActions.IsEnabled=true; RefreshTools(); UpdateResults(); ProcessPending(); }
+        finally { updating=false; EngineActions.IsEnabled=InstallMissingBannerButton.IsEnabled=true; RefreshTools(); app.RefreshComponentStatus(); UpdateResults(); ProcessPending(); }
+    }
+    async void InstallMissing(object sender,RoutedEventArgs e)
+    {
+        if(!CanUpdate()) return;
+        updating=true;
+        EngineActions.IsEnabled=InstallMissingBannerButton.IsEnabled=false;
+        var progress=new Progress<string>(msg=>Status.Text=msg);
+        try
+        {
+            var (_,message)=await Components.InstallMissing(engine,progress,lifetime.Token);
+            Status.Text=message;
+        }
+        catch(Exception ex) { Status.Text=MediaEngine.Describe(ex); }
+        finally { updating=false; EngineActions.IsEnabled=InstallMissingBannerButton.IsEnabled=true; RefreshTools(); app.RefreshComponentStatus(); UpdateResults(); ProcessPending(); }
+    }
+    void RecheckComponents(object sender,RoutedEventArgs e)
+    {
+        RefreshTools();
+        var status=Components.Check(engine);
+        Status.Text="组件检测完成："+status.MissingText+"。";
     }
     void Rollback(object sender,RoutedEventArgs e)
     {

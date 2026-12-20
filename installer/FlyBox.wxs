@@ -1,0 +1,220 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="FlyBox" Manufacturer="FlyBox" Version="$(var.Version)" Language="2052"
+           UpgradeCode="838778A1-7837-4DFC-A6C9-F78D1919C51B"
+           Scope="perUser" Codepage="936" Compressed="yes" InstallerVersion="500">
+    <SummaryInformation Codepage="936" Description="FlyBox 桌面工具箱" />
+    <MajorUpgrade DowngradeErrorMessage="已安装更新版本的 FlyBox。" Schedule="afterInstallInitialize" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="none" />
+    <Icon Id="FlyBox.exe" SourceFile="src\FlyBox\Assets\FlyBox.ico" />
+    <Property Id="ARPPRODUCTICON" Value="FlyBox.exe" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <!-- 先保留命令行或界面选定的路径，维护和升级时再回退到已安装的目录。 -->
+    <Property Id="INSTALLFOLDER" Secure="yes" />
+    <Property Id="FLYBOX_PREVIOUS_DIR" Secure="yes">
+      <RegistrySearch Id="InstallPath" Root="HKCU" Key="Software\FlyBox" Name="InstallPath"
+                      Type="raw" Bitness="always64" />
+    </Property>
+    <SetProperty Id="INSTALLFOLDER" Value="[FLYBOX_PREVIOUS_DIR]" Before="CostInitialize"
+                 Sequence="both" Condition="FLYBOX_PREVIOUS_DIR AND (Installed OR NOT INSTALLFOLDER)" />
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="UserPrograms" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="FlyBox">
+          <Component Id="Application" Guid="0E33D5C4-3F82-4CC8-84F6-F521FB9F3AA7">
+            <File Id="FlyBoxExe" Source=".check\publish-x64\FlyBox.exe" />
+            <Shortcut Id="MenuShortcut" Directory="ProgramMenuFolder" Name="FlyBox"
+                      Target="[#FlyBoxExe]" WorkingDirectory="INSTALLFOLDER" Icon="FlyBox.exe" />
+            <Shortcut Id="DesktopShortcut" Directory="DesktopFolder" Name="FlyBox"
+                      Target="[#FlyBoxExe]" WorkingDirectory="INSTALLFOLDER" Icon="FlyBox.exe" />
+            <RemoveFolder Id="RemoveIfEmpty" Directory="UserPrograms" On="uninstall" />
+            <RemoveFolder Id="RemoveFlyBox" On="uninstall" />
+            <RegistryValue Root="HKCU" Key="Software\FlyBox" Name="InstallPath" Type="string"
+                           Value="[INSTALLFOLDER]" KeyPath="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+    <StandardDirectory Id="DesktopFolder" />
+    <Feature Id="Main" Title="FlyBox" Level="1">
+      <ComponentRef Id="Application" />
+    </Feature>
+    <Binary Id="Fox" SourceFile="src\FlyBox\Assets\FlyBox.ico" />
+    <CustomAction Id="StartFlyBox" FileRef="FlyBoxExe" ExeCommand="" Execute="immediate" Impersonate="yes" Return="asyncNoWait" />
+    <UI>
+      <TextStyle Id="Normal" FaceName="Microsoft YaHei UI" Size="9" />
+      <TextStyle Id="Heading" FaceName="Microsoft YaHei UI" Size="14" Bold="yes" Red="28" Green="57" Blue="73" />
+      <Property Id="DefaultUIFont" Value="Normal" />
+      <Dialog Id="Welcome" Width="372" Height="203" Title="FlyBox 安装程序">
+        <Control Id="Icon" Type="Icon" X="15" Y="18" Width="40" Height="40" IconSize="48" Text="Fox" />
+        <Control Id="Title" Type="Text" X="64" Y="18" Width="258" Height="23" Text="{\Heading}安装 FlyBox" />
+        <Control Id="Intro" Type="Text" X="64" Y="46" Width="280" Height="18" Text="桌宠、区域截图和网络管理工具  ·  [ProductVersion]" />
+        <Control Id="PathLabel" Type="Text" X="18" Y="77" Width="330" Height="16" Text="安装目录" />
+        <Control Id="Path" Type="PathEdit" X="18" Y="97" Width="265" Height="21" Property="INSTALLFOLDER" />
+        <Control Id="Browse" Type="PushButton" X="290" Y="96" Width="64" Height="22" Text="浏览(&amp;B)…">
+          <Publish Event="SpawnDialog" Value="ChooseFolder" />
+        </Control>
+        <Control Id="Hint" Type="Text" X="18" Y="127" Width="337" Height="24" Text="可以选择其他磁盘，或直接输入完整路径，例如 D:\Apps\FlyBox。" />
+        <Control Id="Rule" Type="Line" X="0" Y="160" Width="372" Height="1" />
+        <Control Id="Next" Type="PushButton" X="211" Y="171" Width="68" Height="21" Default="yes" Text="下一步(&amp;N)">
+          <Publish Event="SetTargetPath" Value="INSTALLFOLDER" Order="1" />
+          <Publish Event="NewDialog" Value="Ready" Order="2" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="286" Y="171" Width="68" Height="21" Cancel="yes" Text="取消">
+          <Publish Event="EndDialog" Value="Exit" />
+        </Control>
+      </Dialog>
+      <Dialog Id="ChooseFolder" Width="372" Height="301" Title="选择 FlyBox 安装目录">
+        <Control Id="Location" Type="DirectoryCombo" X="16" Y="16" Width="199" Height="136"
+                 Property="INSTALLFOLDER" Fixed="yes" Removable="yes">
+          <Subscribe Event="IgnoreChange" Attribute="IgnoreChange" />
+        </Control>
+        <Control Id="Up" Type="PushButton" X="221" Y="15" Width="56" Height="21" Text="上一级">
+          <Publish Event="DirectoryListUp" Value="0" />
+        </Control>
+        <Control Id="Create" Type="PushButton" X="283" Y="15" Width="73" Height="21" Text="新建文件夹">
+          <Publish Event="DirectoryListNew" Value="0" />
+        </Control>
+        <Control Id="Folders" Type="DirectoryList" X="16" Y="44" Width="340" Height="143"
+                 Property="INSTALLFOLDER" Sunken="yes" TabSkip="no" />
+        <Control Id="Label" Type="Text" X="16" Y="198" Width="330" Height="15" Text="安装到此目录" />
+        <Control Id="Path" Type="PathEdit" X="16" Y="217" Width="340" Height="21" Property="INSTALLFOLDER" />
+        <Control Id="Rule" Type="Line" X="0" Y="255" Width="372" Height="1" />
+        <Control Id="OK" Type="PushButton" X="213" Y="267" Width="68" Height="21" Default="yes" Text="确定">
+          <Publish Event="SetTargetPath" Value="INSTALLFOLDER" Order="1" />
+          <Publish Event="EndDialog" Value="Return" Order="2" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="288" Y="267" Width="68" Height="21" Cancel="yes" Text="取消">
+          <Publish Event="Reset" Value="0" Order="1" />
+          <Publish Event="EndDialog" Value="Return" Order="2" />
+        </Control>
+      </Dialog>
+      <Dialog Id="Ready" Width="372" Height="203" Title="FlyBox 安装程序">
+        <Control Id="Title" Type="Text" X="18" Y="18" Width="330" Height="23" Text="{\Heading}确认安装位置" />
+        <Control Id="Path" Type="Text" X="18" Y="54" Width="336" Height="54" NoPrefix="yes" Text="[INSTALLFOLDER]" />
+        <Control Id="Desc" Type="Text" X="18" Y="120" Width="336" Height="33" Text="将为当前用户安装 FlyBox，并在桌面和开始菜单创建快捷方式。" />
+        <Control Id="Rule" Type="Line" X="0" Y="160" Width="372" Height="1" />
+        <Control Id="Back" Type="PushButton" X="136" Y="171" Width="68" Height="21" Text="上一步(&amp;B)">
+          <Publish Event="NewDialog" Value="Welcome" />
+        </Control>
+        <Control Id="Install" Type="PushButton" X="211" Y="171" Width="68" Height="21" Default="yes" Text="安装(&amp;I)">
+          <Publish Event="EndDialog" Value="Return" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="286" Y="171" Width="68" Height="21" Cancel="yes" Text="取消">
+          <Publish Event="EndDialog" Value="Exit" />
+        </Control>
+      </Dialog>
+      <Dialog Id="Maintenance" Width="338" Height="148" Title="FlyBox 安装程序">
+        <Control Id="Title" Type="Text" X="18" Y="16" Width="300" Height="24" Text="{\Heading}已安装 FlyBox" />
+        <Control Id="Info" Type="Text" X="18" Y="51" Width="300" Height="44" Text="请先从系统托盘退出 FlyBox，再选择修复或卸载。卸载后会保留个人偏好和已保存的截图。" />
+        <Control Id="Rule" Type="Line" X="0" Y="105" Width="338" Height="1" />
+        <Control Id="Repair" Type="PushButton" X="105" Y="116" Width="68" Height="21" Text="修复">
+          <Publish Event="ReinstallMode" Value="amus" Order="1" />
+          <Publish Event="Reinstall" Value="ALL" Order="2" />
+          <Publish Event="EndDialog" Value="Return" Order="3" />
+        </Control>
+        <Control Id="Remove" Type="PushButton" X="180" Y="116" Width="68" Height="21" Text="卸载">
+          <Publish Event="Remove" Value="ALL" Order="1" />
+          <Publish Event="EndDialog" Value="Return" Order="2" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="255" Y="116" Width="68" Height="21" Default="yes" Cancel="yes" Text="取消">
+          <Publish Event="EndDialog" Value="Exit" />
+        </Control>
+      </Dialog>
+      <Dialog Id="Progress" Width="338" Height="94" Title="FlyBox 安装程序" Modeless="yes">
+        <Control Id="Wait" TabSkip="no" Type="Text" X="18" Y="17" Width="300" Height="25" Text="正在处理 FlyBox 文件，请稍候…" />
+        <Control Id="Bar" Type="ProgressBar" X="18" Y="48" Width="302" Height="15" ProgressBlocks="yes">
+          <Subscribe Event="SetProgress" Attribute="Progress" />
+        </Control>
+      </Dialog>
+      <Dialog Id="Complete" Width="338" Height="145" Title="FlyBox 安装程序">
+        <Control Id="Icon" Type="Icon" X="15" Y="18" Width="40" Height="40" IconSize="48" Text="Fox" />
+        <Control Id="Title" Type="Text" X="64" Y="18" Width="258" Height="23" HideCondition="REMOVE~=&quot;ALL&quot;" Text="{\Heading}FlyBox 已安装" />
+        <Control Id="Info" Type="Text" X="64" Y="51" Width="254" Height="43" HideCondition="REMOVE~=&quot;ALL&quot;" Text="启动后，点击桌面上的小狐狸或系统托盘中的 FlyBox 图标即可打开工具箱。" />
+        <Control Id="Rule" Type="Line" X="0" Y="102" Width="338" Height="1" />
+        <Control Id="Uninstalled" Type="Text" X="64" Y="18" Width="258" Height="23" HideCondition="NOT (REMOVE~=&quot;ALL&quot;)" Text="{\Heading}FlyBox 已卸载" />
+        <Control Id="Retained" Type="Text" X="64" Y="51" Width="254" Height="43" HideCondition="NOT (REMOVE~=&quot;ALL&quot;)" Text="个人偏好和截图已保留。" />
+        <Control Id="Launch" Type="PushButton" X="158" Y="113" Width="90" Height="21" HideCondition="REMOVE~=&quot;ALL&quot;" Text="启动 FlyBox">
+          <Publish Event="DoAction" Value="StartFlyBox" Order="1" />
+          <Publish Event="EndDialog" Value="Return" Order="2" />
+        </Control>
+        <Control Id="Close" Type="PushButton" X="255" Y="113" Width="68" Height="21" Default="yes" Cancel="yes" Text="完成">
+          <Publish Event="EndDialog" Value="Return" />
+        </Control>
+      </Dialog>
+      <Property Id="ErrorDialog" Value="ErrorDlg" />
+      <Dialog Id="FilesInUse" Width="340" Height="208" Title="FlyBox 安装程序" KeepModeless="yes">
+        <Control Id="Title" Type="Text" X="16" Y="13" Width="306" Height="25" Text="{\Heading}文件正在使用中" />
+        <Control Id="Hint" Type="Text" X="16" Y="45" Width="306" Height="28" Text="请关闭下列程序后点击“重试”。如果 FlyBox 正在运行，请从系统托盘退出。" />
+        <Control Id="List" Type="ListBox" X="16" Y="80" Width="306" Height="74" Property="FileInUseProcess" TabSkip="yes" Sorted="yes" />
+        <Control Id="Retry" Type="PushButton" X="105" Y="173" Width="68" Height="21" Default="yes" Text="重试">
+          <Publish Event="EndDialog" Value="Retry" />
+        </Control>
+        <Control Id="Ignore" Type="PushButton" X="180" Y="173" Width="68" Height="21" Text="忽略">
+          <Publish Event="EndDialog" Value="Ignore" />
+        </Control>
+        <Control Id="Exit" Type="PushButton" X="255" Y="173" Width="68" Height="21" Cancel="yes" Text="取消">
+          <Publish Event="EndDialog" Value="Exit" />
+        </Control>
+      </Dialog>
+      <Dialog Id="ErrorDlg" Width="342" Height="157" Title="FlyBox 安装程序" ErrorDialog="yes" NoMinimize="yes">
+        <Control Id="ErrorText" Type="Text" X="15" Y="12" Width="312" Height="100" TabSkip="no" Text="安装过程中发生错误。" />
+        <Control Id="Y" Type="PushButton" X="137" Y="122" Width="68" Height="21" Hidden="yes" Text="是">
+          <Publish Event="EndDialog" Value="ErrorYes" />
+        </Control>
+        <Control Id="N" Type="PushButton" X="137" Y="122" Width="68" Height="21" Hidden="yes" Text="否">
+          <Publish Event="EndDialog" Value="ErrorNo" />
+        </Control>
+        <Control Id="A" Type="PushButton" X="137" Y="122" Width="68" Height="21" Hidden="yes" Text="中止">
+          <Publish Event="EndDialog" Value="ErrorAbort" />
+        </Control>
+        <Control Id="C" Type="PushButton" X="137" Y="122" Width="68" Height="21" Hidden="yes" Cancel="yes" Text="取消">
+          <Publish Event="EndDialog" Value="ErrorCancel" />
+        </Control>
+        <Control Id="I" Type="PushButton" X="137" Y="122" Width="68" Height="21" Hidden="yes" Text="忽略">
+          <Publish Event="EndDialog" Value="ErrorIgnore" />
+        </Control>
+        <Control Id="O" Type="PushButton" X="137" Y="122" Width="68" Height="21" Hidden="yes" Default="yes" Text="确定">
+          <Publish Event="EndDialog" Value="ErrorOk" />
+        </Control>
+        <Control Id="R" Type="PushButton" X="137" Y="122" Width="68" Height="21" Hidden="yes" Text="重试">
+          <Publish Event="EndDialog" Value="ErrorRetry" />
+        </Control>
+      </Dialog>
+      <Dialog Id="AdminComplete" Width="310" Height="134" Title="FlyBox 安装程序">
+        <Control Id="Title" Type="Text" X="17" Y="13" Width="276" Height="25" Text="{\Heading}文件已提取" />
+        <Control Id="Info" Type="Text" X="17" Y="48" Width="276" Height="39" Text="FlyBox 文件已成功提取到指定目录。" />
+        <Control Id="Close" Type="PushButton" X="225" Y="98" Width="68" Height="21" Default="yes" Cancel="yes" Text="关闭">
+          <Publish Event="EndDialog" Value="Return" />
+        </Control>
+      </Dialog>
+      <Dialog Id="UserExit" Width="310" Height="134" Title="FlyBox 安装程序">
+        <Control Id="Title" Type="Text" X="17" Y="13" Width="276" Height="25" Text="{\Heading}操作已取消" />
+        <Control Id="Info" Type="Text" X="17" Y="48" Width="276" Height="39" Text="安装程序已停止。需要时可以重新打开安装包。" />
+        <Control Id="Close" Type="PushButton" X="225" Y="98" Width="68" Height="21" Default="yes" Cancel="yes" Text="关闭">
+          <Publish Event="EndDialog" Value="Return" />
+        </Control>
+      </Dialog>
+      <Dialog Id="FatalError" Width="310" Height="134" Title="FlyBox 安装程序">
+        <Control Id="Title" Type="Text" X="17" Y="13" Width="276" Height="25" Text="{\Heading}操作未完成" />
+        <Control Id="Info" Type="Text" X="17" Y="48" Width="276" Height="39" Text="请检查磁盘空间和文件夹权限，关闭正在运行的 FlyBox 后重试。" />
+        <Control Id="Close" Type="PushButton" X="225" Y="98" Width="68" Height="21" Default="yes" Cancel="yes" Text="关闭">
+          <Publish Event="EndDialog" Value="Return" />
+        </Control>
+      </Dialog>
+      <AdminUISequence>
+        <Show Dialog="AdminComplete" OnExit="success" />
+        <Show Dialog="UserExit" OnExit="cancel" />
+        <Show Dialog="FatalError" OnExit="error" />
+      </AdminUISequence>
+      <InstallUISequence>
+        <Show Dialog="Welcome" After="CostFinalize" Condition="NOT Installed AND NOT RESUME" />
+        <Show Dialog="Maintenance" After="Welcome" Condition="Installed AND NOT REMOVE AND NOT REINSTALL AND NOT RESUME" />
+        <Show Dialog="Progress" Before="ExecuteAction" />
+        <Show Dialog="Complete" OnExit="success" />
+        <Show Dialog="UserExit" OnExit="cancel" />
+        <Show Dialog="FatalError" OnExit="error" />
+      </InstallUISequence>
+    </UI>
+  </Package>
+</Wix>

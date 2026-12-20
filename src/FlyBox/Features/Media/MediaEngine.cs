@@ -145,6 +145,8 @@ internal sealed class MediaEngine(string root, MediaOptions options)
             MediaLinks.IncludePlaylist(page) ? "--yes-playlist" : "--no-playlist",
             "--playlist-end","30","--proxy",Proxy(page),"--js-runtimes","node"];
         if(FFmpeg is string ff) args.AddRange(["--ffmpeg-location",ff]);
+        if(options.UseCookies && !page.IsLoopback && CookieStore.ValidFile(options.CookieFile))
+            args.AddRange(["--cookies",options.CookieFile!]);
         return args;
     }
 

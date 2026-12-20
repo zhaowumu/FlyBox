@@ -1,7 +1,7 @@
 <Window x:Class="FlyBox.PreferencesWindow"
  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:FlyBox"
- Title="FlyBox · 偏好设置" WindowStartupLocation="CenterScreen" Width="844" Height="638" MinWidth="775" MinHeight="460"
+ Title="FlyBox · 偏好设置" WindowStartupLocation="CenterScreen" Width="844" Height="710" MinWidth="775" MinHeight="460"
  Background="{DynamicResource CanvasBrush}" Foreground="{DynamicResource InkBrush}" FontFamily="Microsoft YaHei UI"
  FontSize="13" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
  <Window.Resources>
@@ -122,7 +122,8 @@
       </DockPanel>
      </Border>
     </StackPanel>
-    <Grid x:Name="GeneralPanel">
+    <StackPanel x:Name="GeneralPanel">
+    <Grid>
      <Grid.ColumnDefinitions><ColumnDefinition Width="0.83*"/><ColumnDefinition Width="15"/><ColumnDefinition/></Grid.ColumnDefinitions>
      <Grid>
       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
@@ -163,6 +164,20 @@
       </DockPanel>
      </Border>
     </Grid>
+    <Border Style="{StaticResource Sheet}" Padding="20,16" Margin="0,14,0,0">
+     <DockPanel>
+      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,0,0">
+       <Button x:Name="RecheckButton" Content="重新检测" Click="RecheckComponents"/>
+       <Button x:Name="InstallComponentsButton" Content="一键安装" Click="InstallComponents" Style="{StaticResource Main}" Margin="10,0,0,0"/>
+      </StackPanel>
+      <StackPanel>
+       <TextBlock Text="必需组件" Style="{StaticResource H2}"/>
+       <TextBlock x:Name="ComponentsSummary" Margin="0,8,0,0" TextWrapping="Wrap"/>
+       <TextBlock x:Name="ComponentsHint" Style="{StaticResource Minor}" Margin="0,5,0,0" Text="媒体下载需要 yt-dlp 与 FFmpeg，屏幕录制需要 FFmpeg。"/>
+      </StackPanel>
+     </DockPanel>
+    </Border>
+    </StackPanel>
    </StackPanel>
   </ScrollViewer>
  </Grid>

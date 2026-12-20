@@ -113,7 +113,41 @@ public partial class PreferencesWindow : Window
         AutoSave.IsChecked=app.Settings.AutoSave;
         Prompt.IsChecked=app.ListeningForLinks;
         Monitor.IsChecked=app.Settings.BackgroundMonitor;
+        SyncComponents();
         ShowStatus();
+    }
+    void SyncComponents(string? hint=null)
+    {
+        var status=Components.Check(app.Root,app.Settings.Media);
+        ComponentsSummary.Text=$"FFmpeg：{(status.HasFFmpeg?"已就绪":"未安装")}       ·       yt-dlp：{(status.HasYtDlp?status.YtDlpVersion:"未安装")}";
+        InstallComponentsButton.Visibility=status.Ready?Visibility.Collapsed:Visibility.Visible;
+        InstallComponentsButton.IsEnabled=RecheckButton.IsEnabled=!Components.Installing;
+        if(hint!=null) ComponentsHint.Text=hint;
+        else if(!Components.Installing)
+            ComponentsHint.Text=status.Ready?"必需组件已全部就绪，媒体下载与屏幕录制均可正常使用。":
+                $"当前{status.MissingText}，点击「一键安装」自动补齐。";
+    }
+    void RecheckComponents(object sender,RoutedEventArgs e)
+    {
+        SyncComponents();
+        app.RefreshComponentStatus();
+    }
+    async void InstallComponents(object sender,RoutedEventArgs e)
+    {
+        if(Components.Installing) return;
+        InstallComponentsButton.IsEnabled=RecheckButton.IsEnabled=false;
+        var engine=new MediaEngine(app.Root,app.Settings.Media);
+        var progress=new Progress<string>(msg=>ComponentsHint.Text=msg);
+        try
+        {
+            var (_,message)=await Components.InstallMissing(engine,progress);
+            SyncComponents(message);
+            app.RefreshComponentStatus();
+        }
+        catch(Exception ex)
+        {
+            SyncComponents(MediaEngine.Describe(ex));
+        }
     }
     void ChooseTheme(object sender,RoutedEventArgs e) => app.SetDark(sender==Dark);
     void Toggle(object sender,RoutedEventArgs e)

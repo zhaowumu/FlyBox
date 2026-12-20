@@ -44,6 +44,12 @@
    <TextBlock DockPanel.Dock="Bottom" Margin="2,12,0,0" x:Name="Status" Style="{StaticResource Minor}" Text="仅下载有权保存的公开作品。关闭窗口后，队列会继续运行。"/>
    <Grid>
    <DockPanel x:Name="ParsePage">
+    <Border x:Name="ComponentBanner" DockPanel.Dock="Top" Background="{DynamicResource AccentSoftBrush}" CornerRadius="12" Padding="16,11" Margin="0,0,0,12" Visibility="Collapsed">
+     <DockPanel>
+      <Button x:Name="InstallMissingBannerButton" DockPanel.Dock="Right" Click="InstallMissing" Style="{StaticResource Main}" Content="一键安装" Padding="14,7" Margin="12,0,0,0"/>
+      <TextBlock x:Name="ComponentBannerText" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource AccentInkBrush}" FontWeight="SemiBold"/>
+     </DockPanel>
+    </Border>
     <Border DockPanel.Dock="Top" Style="{StaticResource Sheet}" Padding="19,16" Margin="0,0,0,14">
      <StackPanel>
       <DockPanel Margin="0,0,0,11">
@@ -92,12 +98,12 @@
         <Border Background="{DynamicResource AccentSoftBrush}" Padding="13" CornerRadius="24" HorizontalAlignment="Center">
          <TextBlock FontFamily="Segoe MDL2 Assets" FontSize="23" Foreground="{DynamicResource AccentBrush}" Text="&#xE896;"/>
         </Border>
-        <TextBlock Margin="0,12,0,6" FontWeight="SemiBold" FontSize="15" Text="等待解析" HorizontalAlignment="Center"/>
-        <TextBlock Style="{StaticResource Minor}" Text="确认作品和画质后再下载，也可以逐张选择图片。"/>
+        <TextBlock x:Name="EmptyTitle" Margin="0,12,0,6" FontWeight="SemiBold" FontSize="15" Text="等待解析" HorizontalAlignment="Center"/>
+        <TextBlock x:Name="EmptyHint" Style="{StaticResource Minor}" Text="确认作品和画质后再下载，也可以逐张选择图片。" HorizontalAlignment="Center" TextAlignment="Center" MaxWidth="440"/>
        </StackPanel>
        <ListBox x:Name="Results">
         <ListBox.ItemTemplate><DataTemplate>
-         <CheckBox IsChecked="{Binding Selected,Mode=TwoWay}" VerticalContentAlignment="Center" Padding="8,6" HorizontalContentAlignment="Stretch">
+         <CheckBox IsChecked="{Binding Selected,Mode=TwoWay}" Click="SelectionChanged" VerticalContentAlignment="Center" Padding="8,6" HorizontalContentAlignment="Stretch">
           <StackPanel>
            <TextBlock Text="{Binding TitleText}" TextTrimming="CharacterEllipsis" FontSize="14" FontWeight="SemiBold" MaxHeight="23"/>
            <TextBlock Text="{Binding Info}" Foreground="{DynamicResource MutedBrush}" FontSize="12" TextTrimming="CharacterEllipsis" Margin="0,4,0,0"/>
@@ -156,14 +162,31 @@
      </Border>
      <Border Style="{StaticResource Sheet}" Padding="20" Margin="0,14">
       <StackPanel>
-       <TextBlock Text="解析与转码引擎" Style="{StaticResource H2}"/>
+       <DockPanel>
+        <Button DockPanel.Dock="Right" Style="{StaticResource Link}" Content="重新检测" Click="RecheckComponents" Padding="4,2"/>
+        <TextBlock Text="解析与转码引擎" Style="{StaticResource H2}" VerticalAlignment="Center"/>
+       </DockPanel>
        <TextBlock x:Name="EngineInfo" TextWrapping="Wrap" Margin="0,12"/>
        <WrapPanel x:Name="EngineActions">
+        <Button x:Name="InstallMissingButton" Content="一键安装缺失组件" Click="InstallMissing" Style="{StaticResource Main}" Margin="0,0,10,0" Visibility="Collapsed"/>
         <Button Content="安装 / 更新稳定版" Click="Install" Style="{StaticResource Main}"/>
         <Button Content="安装预览版" Tag="nightly" Click="Install" Margin="10,0"/>
         <Button Content="回退上一版" x:Name="RollbackButton" Click="Rollback"/>
        </WrapPanel>
-       <TextBlock Style="{StaticResource Minor}" Margin="0,14,0,0" LineHeight="21" Text="从 yt-dlp 官方 GitHub 发布页获取引擎并校验 SHA-256。预览版可能修复新问题，也可能不稳定。FFmpeg 可与录屏共用，安装后重新打开窗口即可。"/>
+       <TextBlock Style="{StaticResource Minor}" Margin="0,14,0,0" LineHeight="21" Text="yt-dlp 从官方 GitHub 发布页获取并校验 SHA-256；FFmpeg 通过 WinGet 安装并与录屏共用，安装完成后自动生效。"/>
+      </StackPanel>
+     </Border>
+     <Border Style="{StaticResource Sheet}" Padding="20" Margin="0,0,0,14">
+      <StackPanel>
+       <TextBlock Text="账号 Cookie（可选）" Style="{StaticResource H2}"/>
+       <CheckBox x:Name="UseCookiesCheck" Click="ToggleCookies" Content="解析和下载时使用本机 Cookie（默认关闭）" FontWeight="SemiBold" Margin="0,12,0,8" VerticalContentAlignment="Center"/>
+       <TextBlock x:Name="CookieInfo" TextWrapping="Wrap" Margin="0,0,0,12"/>
+       <WrapPanel>
+        <Button Content="从剪贴板导入" Click="ImportCookiesClipboard" Style="{StaticResource Main}"/>
+        <Button Content="选择 cookies.txt" Click="ImportCookiesFile" Margin="10,0"/>
+        <Button x:Name="ClearCookiesButton" Content="清空" Click="ClearCookies"/>
+       </WrapPanel>
+       <TextBlock Style="{StaticResource Minor}" Margin="0,14,0,0" LineHeight="21" Text="用于需要登录或年龄确认的作品（建议用小号）。步骤：无痕窗口登录小号 → 用扩展（如 Get cookies.txt LOCALLY）复制或导出当前站点 → 点「从剪贴板导入」或选择文件 → 直接关窗口即可（勿点退出登录）。仅保存在本机。"/>
       </StackPanel>
      </Border>
      <Border Style="{StaticResource Sheet}" Padding="20">

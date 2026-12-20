@@ -73,6 +73,7 @@ public partial class RecorderWindow : Window
         Activate();
         Desktop.SetForegroundWindow(this.Handle());
     }
+    internal void RefreshStatus() => Status();
     void Status()
     {
         try { engine=FFmpegLocator.Find(); } catch { engine=null; }
@@ -201,14 +202,14 @@ public partial class RecorderWindow : Window
     async void Install(object sender,RoutedEventArgs e)
     {
         InstallButton.IsEnabled=false;
+        Message.Text="正在通过 WinGet 安装 FFmpeg（请留意弹出窗口）…";
         try
         {
-            using var install=Process.Start(new ProcessStartInfo(VergeClient.Winget,
-                "install --id Gyan.FFmpeg --exact --source winget") {UseShellExecute=true});
-            if(install!=null)await install.WaitForExitAsync();
+            var (ok,message)=await Components.InstallFFmpeg();
             Status();
+            app.RefreshComponentStatus();
+            if(!ok) Message.Text=message;
         }
-        catch {Message.Text="WinGet 不可用。可手动将支持 gfxcapture 的 ffmpeg.exe 放置在 FlyBox.exe 旁。";}
         finally {InstallButton.IsEnabled=true;}
     }
     async void Begin(object sender,RoutedEventArgs e)

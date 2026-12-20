@@ -4,6 +4,14 @@ Windows 桌面工具箱。启动 FlyBox.exe 后只显示桌宠和托盘图标。
 
 ## 安装与自动更新
 
+### 本地 MSI 安装包
+
+双击 Windows x64 安装包，输入完整安装路径（例如 `D:\Apps\FlyBox`）或点击“浏览”选择文件夹。点击“下一步”核对目录，再点击“安装”。安装包内含 .NET 运行时，仅为当前用户安装。更改安装目录不影响个人偏好和截图的保存位置。
+
+本地 MSI 版请使用新版 MSI 升级。同版本安装包可用于修复或卸载。下文的自动安装和回退功能需要正式绿色版的签名清单。
+
+### GitHub 正式绿色版
+
 从 [GitHub 正式版](https://github.com/zhaowumu/FlyBox/releases/latest) 下载 **FlyBox-win-x64.zip**，完整解压到当前用户可写的独立目录，运行 FlyBox.exe。需要 Windows x64 和 [.NET 10 桌面运行时](https://dotnet.microsoft.com/download/dotnet/10.0)。v1.1.0 是首个支持更新的版本。更早的版本请先退出，再手动解压新版。不要单独移动 EXE 或修改签名清单和程序文件。
 
 进入“偏好设置 → 软件更新”，可以查看当前版本、上次检查时间、更新日志并手动检查。默认启动约 30 秒后检查，成功后间隔 24 小时，网络异常时稍后静默重试。自动检查、自动下载、空闲安装可分别关闭。更新使用系统网络代理，无需登录 GitHub。
@@ -112,6 +120,8 @@ Windows 桌面工具箱。启动 FlyBox.exe 后只显示桌宠和托盘图标。
 开发时从仓库根目录执行下方命令。`bin` 和 `obj` 是编译输出，`.check` 存放自检结果，`dist` 留给正式打包。请勿将本地构建覆盖到正在使用的绿色版目录。
 
 ## 构建与验证
+
+在 Windows x64 上使用 .NET 10 SDK 运行 `.\installer\Build.ps1`，可以生成支持选择安装目录的自包含 MSI，输出到 `dist` 目录。首次构建会将 WiX 下载到项目的 `.check\tools` 目录。
 
 正式发布使用 [release.yml](.github/workflows/release.yml)。推送形如 v1.1.0 的三段式版本标签后，GitHub Actions 在 Windows 构建、自检、签名并发布 ZIP 和版本清单。普通分支提交不发布。可在 releases/ 下添加与标签同名的 Markdown 更新说明。签名使用仓库 Actions Secret `FLYBOX_RELEASE_KEY`（ECDSA P-256，PKCS#8 Base64），私钥不可提交。只允许受信任的维护者修改发布流程和推送正式标签。更换公钥需先用旧密钥发布过渡版本。普通本地构建不带签名，不能直接安装更新。
 
