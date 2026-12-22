@@ -34,7 +34,7 @@ internal record NetworkReport(Controller? Api, string SystemProxy, string[] Clie
     {
         var cores = System.Diagnostics.Process.GetProcessesByName("verge-mihomo");
         foreach (var core in cores) core.Dispose();
-        return cores.Length > 0 || System.IO.File.Exists(@"\\.\pipe\verge-mihomo");
+        return cores.Length > 0 || VergeClient.FindPipe() != null;
     }
     static bool Accepts(SocketRow listener, string host)
     {

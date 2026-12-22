@@ -319,6 +319,11 @@ public partial class App : Application
             overlay.ShowDialog();
             using var result = overlay.Result;
             if (result == null) return;
+            if (overlay.PinToScreen)
+            {
+                new PinWindow(result, overlay.PinLocation).Show();
+                return;
+            }
             bool copied = false;
             try
             {

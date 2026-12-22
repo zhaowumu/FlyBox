@@ -139,6 +139,7 @@
       <Border Grid.Row="1" Style="{StaticResource Sheet}" Padding="19,16" Margin="0,14,0,0">
        <StackPanel>
         <TextBlock Text="常用设置" Style="{StaticResource H2}" Margin="0,0,0,10"/>
+        <CheckBox Style="{StaticResource Switch}" x:Name="LaunchAtLogin" Click="Toggle" Content="开机自动启动" Margin="0,5"/>
         <CheckBox Style="{StaticResource Switch}" x:Name="ShowPet" Click="Toggle" Content="显示桌宠" Margin="0,5"/>
         <CheckBox Style="{StaticResource Switch}" x:Name="Prompt" Click="Toggle" Content="复制作品链接后提示下载" Margin="0,5"/>
         <CheckBox Style="{StaticResource Switch}" x:Name="Monitor" Click="Toggle" Content="关闭网络窗口后继续监测" Margin="0,5"/>

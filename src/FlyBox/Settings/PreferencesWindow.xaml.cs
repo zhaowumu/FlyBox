@@ -109,6 +109,7 @@ public partial class PreferencesWindow : Window
     {
         Dark.IsChecked=app.Settings.Dark;
         Light.IsChecked=!app.Settings.Dark;
+        LaunchAtLogin.IsChecked=Startup.Enabled;
         ShowPet.IsChecked=!app.Settings.Hidden;
         AutoSave.IsChecked=app.Settings.AutoSave;
         Prompt.IsChecked=app.ListeningForLinks;
@@ -152,6 +153,11 @@ public partial class PreferencesWindow : Window
     void ChooseTheme(object sender,RoutedEventArgs e) => app.SetDark(sender==Dark);
     void Toggle(object sender,RoutedEventArgs e)
     {
+        if(sender==LaunchAtLogin && !Startup.Set(LaunchAtLogin.IsChecked==true))
+        {
+            LaunchAtLogin.IsChecked=Startup.Enabled;
+            Message("无法修改开机启动项，请检查系统权限。",true);
+        }
         if(sender==ShowPet) app.TogglePet();
         if(sender==Monitor) app.SetBackground(Monitor.IsChecked==true);
         if(sender==AutoSave) {app.Settings.AutoSave=AutoSave.IsChecked==true; app.Save();}

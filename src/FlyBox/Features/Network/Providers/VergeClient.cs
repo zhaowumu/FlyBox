@@ -78,13 +78,28 @@ internal static class VergeClient
     }
 
     // The controller is a local Windows pipe. Never send requests to a system proxy or follow redirects.
+    internal static string? FindPipe()
+    {
+        try
+        {
+            if (File.Exists(@"\\.\pipe\verge-mihomo")) return "verge-mihomo";
+            foreach (var path in Directory.EnumerateFiles(@"\\.\pipe\", "verge-mihomo-*"))
+            {
+                var name = Path.GetFileName(path);
+                if (!string.IsNullOrEmpty(name)) return name;
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        return null;
+    }
+
     static readonly HttpClient http = OpenPipe();
     internal static HttpClient OpenPipe() => new(new SocketsHttpHandler
     {
         UseProxy = false, AllowAutoRedirect = false, UseCookies = false,
         ConnectCallback = async (_, ct) =>
         {
-            var pipe = new NamedPipeClientStream(".", "verge-mihomo", PipeDirection.InOut,
+            var pipe = new NamedPipeClientStream(".", FindPipe() ?? "verge-mihomo", PipeDirection.InOut,
                 PipeOptions.Asynchronous, TokenImpersonationLevel.Identification);
             try { await pipe.ConnectAsync(850, ct); return pipe; }
             catch { pipe.Dispose(); throw; }
