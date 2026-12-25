@@ -45,6 +45,7 @@
       </StackPanel>
      </StackPanel>
      <RadioButton x:Name="WorkTab" Tag="&#xE8C6;" Content="图片抠图" Checked="Navigate"/>
+     <RadioButton x:Name="UpscaleTab" Tag="&#xE71E;" Content="高清超分" Checked="Navigate"/>
      <RadioButton x:Name="VideoTab" Tag="&#xE714;" Content="视频抠图" Checked="Navigate"/>
      <RadioButton x:Name="SpriteTab" Tag="&#xE8B2;" Content="序列帧工坊" Checked="Navigate"/>
      <RadioButton x:Name="ModelsTab" Tag="&#xE896;" Content="模型管理" Checked="Navigate"/>
@@ -99,6 +100,7 @@
      <Border DockPanel.Dock="Bottom" Style="{StaticResource Sheet}" Padding="14,10" Margin="0,12,0,0">
       <DockPanel>
        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+        <Button x:Name="SendCutoutToUpscaleBtn" Content="送去超分" Click="SendCutoutToUpscale" IsEnabled="False" Margin="0,0,8,0"/>
         <Button x:Name="CompareBtn" Content="查看原图" Click="ToggleCompare" IsEnabled="False" Margin="0,0,8,0"/>
         <Button x:Name="CopyBtn" Content="复制透明 PNG" Click="CopyResult" IsEnabled="False" Margin="0,0,8,0"/>
         <Button x:Name="SaveBtn" Content="另存为 PNG" Click="SaveResult" Style="{StaticResource Main}" IsEnabled="False" Padding="16,8"/>
@@ -108,10 +110,32 @@
      </Border>
 
      <Border Style="{StaticResource Sheet}" Padding="12" ClipToBounds="True">
-      <Border x:Name="WorkPreviewBg" CornerRadius="10" Background="{StaticResource CheckerBrush}" ClipToBounds="True">
+      <Border x:Name="WorkPreviewBg" CornerRadius="10" Background="{StaticResource CheckerBrush}" ClipToBounds="True"
+              SizeChanged="WorkStageSizeChanged"
+              MouseWheel="WorkStageMouseWheel"
+              MouseLeftButtonDown="WorkStageMouseDown"
+              MouseMove="WorkStageMouseMove"
+              MouseLeftButtonUp="WorkStageMouseUp">
        <Grid>
-        <Image x:Name="PreviewImage" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" Margin="8"/>
-        <StackPanel x:Name="DropHint" VerticalAlignment="Center" HorizontalAlignment="Center">
+        <Grid x:Name="WorkViewport" RenderTransformOrigin="0,0">
+         <Grid.RenderTransform>
+          <TransformGroup>
+           <ScaleTransform x:Name="WorkScaleTf" ScaleX="1" ScaleY="1"/>
+           <TranslateTransform x:Name="WorkPanTf" X="0" Y="0"/>
+          </TransformGroup>
+         </Grid.RenderTransform>
+         <Image x:Name="PreviewImage" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" Margin="8"/>
+        </Grid>
+        <Border x:Name="WorkZoomBar" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="10" Padding="5,4" CornerRadius="8" Background="#CC141820" Visibility="Collapsed" MouseLeftButtonDown="SwallowMouseDown">
+         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+          <Button Content="−" Click="WorkZoomOut" Width="24" Height="22" Padding="0" FontSize="13" Background="#2A3342" Foreground="#F1F5F9" BorderThickness="0" ToolTip="缩小"/>
+          <Button x:Name="WorkZoomLabel" Content="100%" Click="WorkZoomReset" MinWidth="46" Height="22" Padding="6,0" Margin="4,0" FontSize="11.5" Background="Transparent" Foreground="#F1F5F9" BorderThickness="0" ToolTip="点击重置为适应窗口（双击画面也可重置）"/>
+          <Button Content="+" Click="WorkZoomIn" Width="24" Height="22" Padding="0" FontSize="13" Background="#2A3342" Foreground="#F1F5F9" BorderThickness="0" ToolTip="放大"/>
+          <Button Content="1:1" Click="WorkZoomActual" Height="22" Padding="7,0" Margin="6,0,0,0" FontSize="11" Background="#2A3342" Foreground="#F1F5F9" BorderThickness="0" ToolTip="按图片原始 1:1 像素大小查看"/>
+          <Button Content="适应" Click="WorkZoomReset" Height="22" Padding="7,0" Margin="4,0,0,0" FontSize="11" Background="#2A3342" Foreground="#F1F5F9" BorderThickness="0" ToolTip="适应窗口"/>
+         </StackPanel>
+        </Border>
+        <StackPanel x:Name="DropHint" VerticalAlignment="Center" HorizontalAlignment="Center" IsHitTestVisible="False">
          <Border Background="{DynamicResource AccentSoftBrush}" Padding="14" CornerRadius="24" HorizontalAlignment="Center">
           <TextBlock FontFamily="Segoe MDL2 Assets" FontSize="24" Foreground="{DynamicResource AccentBrush}" Text="&#xE8C6;"/>
          </Border>
@@ -120,6 +144,105 @@
         </StackPanel>
        </Grid>
       </Border>
+     </Border>
+    </DockPanel>
+
+    <!-- 1.5 高清超分（RealPLKSR / SPAN / UltraSharp V2 + 左右滑动对比） -->
+    <DockPanel x:Name="UpscalePage" Visibility="Collapsed">
+     <Border DockPanel.Dock="Top" Style="{StaticResource Sheet}" Padding="14,10" Margin="0,0,0,12">
+      <DockPanel>
+       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+        <ComboBox x:Name="UpscaleOutScalePicker" Width="118" Padding="6,5" Margin="0,0,8,0" FontSize="12" SelectedIndex="0" ToolTip="4× 模型可选超采样缩回 2×，画质更锐利且体积小 4 倍">
+         <ComboBoxItem>原生倍率放大</ComboBoxItem>
+         <ComboBoxItem>超采样输出 2×</ComboBoxItem>
+        </ComboBox>
+        <Button x:Name="UpscalePasteBtn" Content="粘贴图片" Click="UpscalePasteImage" Margin="0,0,8,0"/>
+        <Button x:Name="UpscalePickBtn" Content="选择文件" Click="UpscalePickFile" Margin="0,0,8,0"/>
+        <Button x:Name="UpscaleRunBtn" Content="✨ 开始超分" Click="RunUpscale" Style="{StaticResource Main}" Padding="16,8"/>
+       </StackPanel>
+       <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+        <TextBlock Text="超分模型" VerticalAlignment="Center" Margin="0,0,10,0"/>
+        <ComboBox x:Name="UpscaleModelPicker" Width="280" Padding="8,6" SelectionChanged="UpscaleModelChanged"/>
+       </StackPanel>
+      </DockPanel>
+     </Border>
+
+     <Border DockPanel.Dock="Bottom" Style="{StaticResource Sheet}" Padding="14,10" Margin="0,12,0,0">
+      <DockPanel>
+       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+        <Button x:Name="SendUpscaleToCutoutBtn" Content="送去抠图" Click="SendUpscaleToCutout" IsEnabled="False" Margin="0,0,8,0"/>
+        <Button x:Name="UpscaleCopyBtn" Content="复制图片" Click="UpscaleCopyResult" IsEnabled="False" Margin="0,0,8,0"/>
+        <Button x:Name="UpscaleSaveBtn" Content="另存为 PNG" Click="UpscaleSaveResult" Style="{StaticResource Main}" IsEnabled="False" Padding="16,8"/>
+       </StackPanel>
+       <TextBlock x:Name="UpscaleMeta" Style="{StaticResource Minor}" VerticalAlignment="Center" Text="拖入或粘贴图片后点击「开始超分」，自动保留透明 PNG 透明通道。"/>
+      </DockPanel>
+     </Border>
+
+     <Border Style="{StaticResource Sheet}" Padding="12" ClipToBounds="True">
+      <DockPanel>
+       <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+         <Button x:Name="OpenRunningHubBtn" Content="☁️ RunningHub 超分工作流 ↗" Click="OpenRunningHubUpscale" Padding="10,4" FontSize="12" Margin="0,0,8,0" ToolTip="在浏览器打开 RunningHub 云端超分工作流（VOSR2 / Kandinsky2 / SeedVR2 4× 三合一）"/>
+         <ComboBox x:Name="UpscaleBgPicker" Width="82" Padding="5,3" FontSize="12" SelectedIndex="0" SelectionChanged="UpscaleBgChanged">
+          <ComboBoxItem>棋盘格</ComboBoxItem>
+          <ComboBoxItem>纯黑底</ComboBoxItem>
+          <ComboBoxItem>纯白底</ComboBoxItem>
+          <ComboBoxItem>绿幕底</ComboBoxItem>
+         </ComboBox>
+        </StackPanel>
+        <Border Background="{DynamicResource FieldBrush}" CornerRadius="8" Padding="2" HorizontalAlignment="Left">
+         <StackPanel Orientation="Horizontal">
+          <Button x:Name="UpscaleViewCompareBtn" Content="左右对比" Click="PickUpscaleView" Tag="compare" Padding="11,4" FontSize="12" IsEnabled="False"/>
+          <Button x:Name="UpscaleViewResultBtn" Content="超分结果" Click="PickUpscaleView" Tag="result" Padding="11,4" FontSize="12" IsEnabled="False"/>
+          <Button x:Name="UpscaleViewOrigBtn" Content="原图" Click="PickUpscaleView" Tag="orig" Padding="11,4" FontSize="12"/>
+         </StackPanel>
+        </Border>
+       </DockPanel>
+
+       <Border x:Name="UpscaleStageBg" CornerRadius="10" Background="{StaticResource CheckerBrush}" ClipToBounds="True"
+               SizeChanged="UpscaleStageSizeChanged"
+               MouseWheel="UpscaleStageMouseWheel"
+               MouseLeftButtonDown="UpscaleStageMouseDown"
+               MouseMove="UpscaleStageMouseMove"
+               MouseLeftButtonUp="UpscaleStageMouseUp"
+               MouseRightButtonDown="UpscaleStagePanDown"
+               MouseRightButtonUp="UpscaleStagePanUp"
+               MouseDown="UpscaleStageMiddleDown"
+               MouseUp="UpscaleStageMiddleUp">
+        <Grid>
+         <Grid x:Name="UpscaleViewport" RenderTransformOrigin="0,0">
+          <Grid.RenderTransform>
+           <TransformGroup>
+            <ScaleTransform x:Name="UpscaleScaleTf" ScaleX="1" ScaleY="1"/>
+            <TranslateTransform x:Name="UpscalePanTf" X="0" Y="0"/>
+           </TransformGroup>
+          </Grid.RenderTransform>
+          <Image x:Name="UpscaleResultImage" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" Margin="10"/>
+          <Image x:Name="UpscaleOrigImage" Stretch="Uniform" RenderOptions.BitmapScalingMode="NearestNeighbor" Margin="10" Visibility="Collapsed"/>
+         </Grid>
+         <Canvas x:Name="UpscaleOverlayCanvas" IsHitTestVisible="False"/>
+         <Border x:Name="UpscaleCompareHint" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="10" Padding="8,4" CornerRadius="6" Background="#B0141820" Visibility="Collapsed" IsHitTestVisible="False">
+          <TextBlock Text="滚轮缩放 · 拖分割线对比  ← 原图 | 高清超分 →  · 放大后拖动平移" Foreground="#E8EDF5" FontSize="11.5"/>
+         </Border>
+         <Border x:Name="UpscaleZoomBar" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="10" Padding="5,4" CornerRadius="8" Background="#CC141820" Visibility="Collapsed" MouseLeftButtonDown="SwallowMouseDown">
+          <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+           <Button Content="−" Click="UpscaleZoomOut" Width="24" Height="22" Padding="0" FontSize="13" Background="#2A3342" Foreground="#F1F5F9" BorderThickness="0" ToolTip="缩小"/>
+           <Button x:Name="UpscaleZoomLabel" Content="100%" Click="UpscaleZoomReset" MinWidth="46" Height="22" Padding="6,0" Margin="4,0" FontSize="11.5" Background="Transparent" Foreground="#F1F5F9" BorderThickness="0" ToolTip="点击重置为适应窗口（双击画面也可重置）"/>
+           <Button Content="+" Click="UpscaleZoomIn" Width="24" Height="22" Padding="0" FontSize="13" Background="#2A3342" Foreground="#F1F5F9" BorderThickness="0" ToolTip="放大"/>
+           <Button Content="1:1" Click="UpscaleZoomActual" Height="22" Padding="7,0" Margin="6,0,0,0" FontSize="11" Background="#2A3342" Foreground="#F1F5F9" BorderThickness="0" ToolTip="按超分图原始 1:1 像素大小查看细节"/>
+           <Button Content="适应" Click="UpscaleZoomReset" Height="22" Padding="7,0" Margin="4,0,0,0" FontSize="11" Background="#2A3342" Foreground="#F1F5F9" BorderThickness="0" ToolTip="适应窗口"/>
+          </StackPanel>
+         </Border>
+         <StackPanel x:Name="UpscaleDropHint" VerticalAlignment="Center" HorizontalAlignment="Center" IsHitTestVisible="False">
+          <Border Background="{DynamicResource AccentSoftBrush}" Padding="14" CornerRadius="24" HorizontalAlignment="Center">
+           <TextBlock FontFamily="Segoe MDL2 Assets" FontSize="24" Foreground="{DynamicResource AccentBrush}" Text="&#xE71E;"/>
+          </Border>
+          <TextBlock Margin="0,12,0,6" FontWeight="SemiBold" FontSize="15" Text="拖入图片、选择文件或按 Ctrl + V 粘贴" HorizontalAlignment="Center"/>
+          <TextBlock Style="{StaticResource Minor}" Text="内置 RealPLKSR 4×/2×、SPAN 4×、UltraSharp V2，支持透明 PNG 2×/4× 无损锐利放大" HorizontalAlignment="Center"/>
+         </StackPanel>
+        </Grid>
+       </Border>
+      </DockPanel>
      </Border>
     </DockPanel>
 
@@ -576,6 +699,7 @@
         <Button x:Name="FilterTagImage" Content="图片抠图" Click="PickModelFilter" Tag="图片抠图" Padding="10,4" FontSize="12" Margin="0,0,5,0"/>
         <Button x:Name="FilterTagVideo" Content="视频抠图" Click="PickModelFilter" Tag="视频抠图" Padding="10,4" FontSize="12" Margin="0,0,5,0"/>
         <Button x:Name="FilterTagSprite" Content="序列帧" Click="PickModelFilter" Tag="序列帧" Padding="10,4" FontSize="12" Margin="0,0,5,0"/>
+        <Button x:Name="FilterTagUpscale" Content="超分放大" Click="PickModelFilter" Tag="超分放大" Padding="10,4" FontSize="12" Margin="0,0,5,0"/>
         <Button x:Name="FilterTagHair" Content="精细发丝" Click="PickModelFilter" Tag="精细发丝" Padding="10,4" FontSize="12" Margin="0,0,5,0"/>
         <Button x:Name="FilterTagReady" Content="已就绪" Click="PickModelFilter" Tag="__ready__" Padding="10,4" FontSize="12"/>
        </StackPanel>

@@ -25,6 +25,8 @@ internal sealed record GpuInfo(string Name, double VramGb)
         .Trim();
 }
 
+internal enum CutoutModelKind { Cutout, Upscale }
+
 internal sealed record CutoutModelSpec(
     string Id,
     string Name,
@@ -38,7 +40,9 @@ internal sealed record CutoutModelSpec(
     int MinVramGb,
     int RecommendedVramGb,
     string[] Tags,
-    int InputSize = 1024);
+    int InputSize = 1024,
+    CutoutModelKind Kind = CutoutModelKind.Cutout,
+    int Scale = 1);
 
 internal sealed class CutoutEngine(string appDataRoot, Preferences prefs) : IDisposable
 {
@@ -119,7 +123,47 @@ internal sealed class CutoutEngine(string appDataRoot, Preferences prefs) : IDis
             "约 928 MB",
             "MIT 开源在海量多源数据集（DIS5K + TR + TEs）上训练 420 轮的顶配版本。特点：泛化能力最强，面对非人形怪物、四足灵宠、超长武器/巨翼及前景与背景同色的高难度素材仍能完整抠出，适合疑难场景兜底精抠。",
             [0.485f, 0.456f, 0.406f], [0.229f, 0.224f, 0.225f], true, 8, 10,
-            ["图片抠图", "视频抠图", "序列帧", "异形武器", "复杂背景"])
+            ["图片抠图", "视频抠图", "序列帧", "异形武器", "复杂背景"]),
+        new(
+            "realplksr-4x",
+            "RealPLKSR 4× · 通用高精",
+            "4xNomosWebPhoto_RealPLKSR.onnx",
+            "https://huggingface.co/huggingworld/onnx-image-models/resolve/main/4xNomosWebPhoto_RealPLKSR.onnx",
+            "约 29 MB",
+            "基于大卷积核 RealPLKSR 架构的 4 倍超分旗舰（NomosWebPhoto）。特点：擅长消除网络压缩噪点与模糊，放大后线条与材质极其自然、少油画涂抹感，且不改人物五官；支持透明 PNG 保留透明通道，适合立绘、截图与游戏素材高清放大。",
+            [0f, 0f, 0f], [1f, 1f, 1f], false, 2, 4,
+            ["超分放大", "4×放大", "去压损", "立绘通用"],
+            InputSize: 256, Kind: CutoutModelKind.Upscale, Scale: 4),
+        new(
+            "realplksr-2x",
+            "RealPLKSR 2× · 保真放大",
+            "realplksr-x2.onnx",
+            "https://huggingface.co/darktable-org/upscale-realplksr-onnx/resolve/main/onnx/model_x2.onnx",
+            "约 28 MB",
+            "RealPLKSR 官方 2 倍保真超分模型（MSSIM 预训练，无 GAN 过度锐化）。特点：严格忠实原图色彩与细节，绝不产生伪影或塑料感；特别适合 720p→1440p、1080p→4K 等中等倍率无损清晰化。",
+            [0f, 0f, 0f], [1f, 1f, 1f], false, 2, 4,
+            ["超分放大", "2×放大", "高保真", "零伪影"],
+            InputSize: 512, Kind: CutoutModelKind.Upscale, Scale: 2),
+        new(
+            "span-4x",
+            "SPAN 4× · 极速高清",
+            "4xNomos8k_span_otf_weak.onnx",
+            "https://huggingface.co/huggingworld/onnx-image-models/resolve/main/4xNomos8k_span_otf_weak_fp32_opset17.onnx",
+            "约 1.6 MB",
+            "新一代超轻量 SPAN 注意力网络（仅 1.6 MB，Nomos8k 弱退化版）。特点：推理速度极快（RTX 显卡毫秒级出图）、显存占用极低、画面清爽不过度锐化；非常适合快速放大截图、二次元线稿与大量图片批量处理。",
+            [0f, 0f, 0f], [1f, 1f, 1f], false, 2, 2,
+            ["超分放大", "4×放大", "极速轻量", "线稿截图"],
+            InputSize: 256, Kind: CutoutModelKind.Upscale, Scale: 4),
+        new(
+            "ultrasharp-v2-4x",
+            "UltraSharp V2 4× · 锐利细节",
+            "4x-UltraSharpV2.onnx",
+            "https://huggingface.co/huggingworld/onnx-image-models/resolve/main/4x-UltraSharpV2_fp32_op17.onnx",
+            "约 49 MB",
+            "经典 UltraSharp 的全面升级第二代。特点：锐化与纹理还原力度更强，特别适合厚涂游戏原画、装备材质贴图、场景背景和低清插画拉出清晰边缘与质感。",
+            [0f, 0f, 0f], [1f, 1f, 1f], false, 4, 6,
+            ["超分放大", "4×放大", "游戏原画", "锐利质感"],
+            InputSize: 256, Kind: CutoutModelKind.Upscale, Scale: 4)
     ];
 
     public static GpuInfo DetectGpu()
@@ -175,8 +219,9 @@ internal sealed class CutoutEngine(string appDataRoot, Preferences prefs) : IDis
     public static string ChoiceLabel(CutoutModelSpec model, GpuInfo gpu)
         => $"{model.Name}（{VramRequirement(model)} · {FitTag(model, gpu)}）";
 
-    public static CutoutModelSpec[] ImageModels => Models;
-    public static CutoutModelSpec[] VideoModels => Models;
+    public static CutoutModelSpec[] ImageModels => Models.Where(m => m.Kind == CutoutModelKind.Cutout).ToArray();
+    public static CutoutModelSpec[] VideoModels => Models.Where(m => m.Kind == CutoutModelKind.Cutout).ToArray();
+    public static CutoutModelSpec[] UpscaleModels => Models.Where(m => m.Kind == CutoutModelKind.Upscale).ToArray();
 
     readonly GpuInfo gpu = DetectGpu();
     readonly object sessionLock = new();
@@ -272,7 +317,8 @@ internal sealed class CutoutEngine(string appDataRoot, Preferences prefs) : IDis
     public bool IsDownloaded(CutoutModelSpec model)
     {
         var path = ModelPath(model);
-        return File.Exists(path) && new FileInfo(path).Length > 10 * 1024 * 1024;
+        long minBytes = model.Kind == CutoutModelKind.Upscale ? 512 * 1024 : 10 * 1024 * 1024;
+        return File.Exists(path) && new FileInfo(path).Length > minBytes;
     }
 
     public void DeleteModel(CutoutModelSpec model)
@@ -355,7 +401,8 @@ internal sealed class CutoutEngine(string appDataRoot, Preferences prefs) : IDis
                     progress?.Report((pct, text));
                 }
             }
-            if (new FileInfo(tmp).Length < 10 * 1024 * 1024)
+            long minBytes = model.Kind == CutoutModelKind.Upscale ? 512 * 1024 : 10 * 1024 * 1024;
+            if (new FileInfo(tmp).Length < minBytes)
                 throw new InvalidOperationException("下载的模型文件不完整，请检查网络或代理后重试。");
             File.Move(tmp, dest, true);
             progress?.Report((100, $"{model.Name} 已下载就绪。"));

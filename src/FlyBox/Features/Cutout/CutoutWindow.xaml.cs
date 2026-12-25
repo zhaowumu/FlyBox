@@ -28,6 +28,13 @@ public partial class CutoutWindow : Window
     string? videoOutputPath;
     bool showingOriginal;
     bool busy;
+    double workZoom = 1.0;
+    double workPanX;
+    double workPanY;
+    bool panningWork;
+    System.Windows.Point workPanStart;
+    double workPanOriginX;
+    double workPanOriginY;
     string modelFilterTag = "";
     CancellationTokenSource? currentOp;
 
@@ -46,7 +53,10 @@ public partial class CutoutWindow : Window
         VideoModelPicker.SelectedIndex = defaultIdx;
         SpriteModelPicker.ItemsSource = CutoutEngine.VideoModels.Select(m => CutoutEngine.ChoiceLabel(m, gpu)).ToList();
         SpriteModelPicker.SelectedIndex = defaultIdx;
+        UpscaleModelPicker.ItemsSource = CutoutEngine.UpscaleModels.Select(m => $"{m.Name}（{m.SizeHint}）").ToList();
+        UpscaleModelPicker.SelectedIndex = 0;
         InitSpriteStudio();
+        InitUpscaleStudio();
         WorkTab.IsChecked = true;
         PreviewKeyDown += (_, e) =>
         {
@@ -54,6 +64,11 @@ public partial class CutoutWindow : Window
             {
                 e.Handled = true;
                 PasteImage(this, e);
+            }
+            else if (e.Key == Key.V && Keyboard.Modifiers == ModifierKeys.Control && UpscaleTab.IsChecked == true)
+            {
+                e.Handled = true;
+                UpscalePasteImage(this, e);
             }
             else if (SpriteTab.IsChecked == true && Keyboard.FocusedElement is not TextBox)
             {
@@ -102,6 +117,7 @@ public partial class CutoutWindow : Window
         StopSpritePlayback();
         ClearSourcePreview();
         ClearSpriteFrames();
+        DisposeUpscaleBitmaps();
         lifetime.Cancel();
         currentOp?.Cancel();
         engine.Dispose();
@@ -120,11 +136,13 @@ public partial class CutoutWindow : Window
     {
         if (ModelsPage == null) return;
         WorkPage.Visibility = sender == WorkTab ? Visibility.Visible : Visibility.Collapsed;
+        UpscalePage.Visibility = sender == UpscaleTab ? Visibility.Visible : Visibility.Collapsed;
         VideoPage.Visibility = sender == VideoTab ? Visibility.Visible : Visibility.Collapsed;
         SpritePage.Visibility = sender == SpriteTab ? Visibility.Visible : Visibility.Collapsed;
         ModelsPage.Visibility = sender == ModelsTab ? Visibility.Visible : Visibility.Collapsed;
         EnvPage.Visibility = sender == EnvTab ? Visibility.Visible : Visibility.Collapsed;
         Heading.Text = sender == WorkTab ? "图片抠图"
+            : sender == UpscaleTab ? "高清超分"
             : sender == VideoTab ? "视频抠图"
             : sender == SpriteTab ? "2D 序列帧工坊"
             : sender == ModelsTab ? "模型管理"
@@ -132,6 +150,7 @@ public partial class CutoutWindow : Window
         if (sender != SpriteTab) StopSpritePlayback();
         if (sender == ModelsTab || sender == EnvTab) RefreshModelCards();
         if (sender == SpriteTab) RefreshSpriteVisuals();
+        if (sender == UpscaleTab) RefreshUpscaleVisuals();
     }
 
     void PickModelFilter(object sender, RoutedEventArgs e)
@@ -150,7 +169,7 @@ public partial class CutoutWindow : Window
         var normalBg = (System.Windows.Media.Brush)FindResource("SoftBrush");
         var activeFg = System.Windows.Media.Brushes.White;
         var normalFg = (System.Windows.Media.Brush)FindResource("SecondaryBrush");
-        foreach (var b in new[] { FilterTagAll, FilterTagImage, FilterTagVideo, FilterTagSprite, FilterTagHair, FilterTagReady })
+        foreach (var b in new[] { FilterTagAll, FilterTagImage, FilterTagVideo, FilterTagSprite, FilterTagUpscale, FilterTagHair, FilterTagReady })
         {
             bool on = string.Equals(b.Tag?.ToString() ?? "", modelFilterTag, StringComparison.Ordinal);
             b.Background = on ? activeBg : normalBg;
@@ -183,6 +202,7 @@ public partial class CutoutWindow : Window
         RunBtn.Content = engine.IsDownloaded(model) ? "✂️ 开始抠图" : $"下载并抠图 ({model.SizeHint})";
         var vModel = SelectedVideoModel;
         RunVideoBtn.Content = engine.IsDownloaded(vModel) ? "🎬 开始视频抠图" : $"下载并抠图 ({vModel.SizeHint})";
+        UpdateUpscaleRunLabel();
     }
 
     void ToggleCpuMode(object sender, RoutedEventArgs e)
@@ -254,12 +274,20 @@ public partial class CutoutWindow : Window
                 var use = new Button { Content = "选用", Margin = new Thickness(0, 0, 8, 0), IsEnabled = !busy };
                 use.Click += (_, _) =>
                 {
-                    int idx = Array.IndexOf(CutoutEngine.Models, m);
-                    ModelPicker.SelectedIndex = idx;
-                    VideoModelPicker.SelectedIndex = idx;
-                    SpriteModelPicker.SelectedIndex = idx;
-                    if (m.Tags.Contains("序列帧")) SpriteTab.IsChecked = true;
-                    else WorkTab.IsChecked = true;
+                    if (m.Kind == CutoutModelKind.Upscale)
+                    {
+                        UpscaleModelPicker.SelectedIndex = Array.IndexOf(CutoutEngine.UpscaleModels, m);
+                        UpscaleTab.IsChecked = true;
+                    }
+                    else
+                    {
+                        int idx = Array.IndexOf(CutoutEngine.ImageModels, m);
+                        ModelPicker.SelectedIndex = idx;
+                        VideoModelPicker.SelectedIndex = idx;
+                        SpriteModelPicker.SelectedIndex = idx;
+                        if (m.Tags.Contains("序列帧")) SpriteTab.IsChecked = true;
+                        else WorkTab.IsChecked = true;
+                    }
                 };
                 var del = new Button { Content = "删除", IsEnabled = !busy };
                 del.Click += (_, _) =>
@@ -309,7 +337,8 @@ public partial class CutoutWindow : Window
             "图片抠图" => (System.Windows.Media.Color.FromArgb(46, 46, 196, 146), System.Windows.Media.Color.FromRgb(94, 234, 190)),
             "视频抠图" => (System.Windows.Media.Color.FromArgb(46, 77, 150, 255), System.Windows.Media.Color.FromRgb(138, 190, 255)),
             "序列帧" => (System.Windows.Media.Color.FromArgb(46, 168, 118, 255), System.Windows.Media.Color.FromRgb(203, 174, 255)),
-            "精细发丝" or "半透明薄纱" or "毛发飘带" => (System.Windows.Media.Color.FromArgb(46, 255, 169, 77), System.Windows.Media.Color.FromRgb(255, 206, 128)),
+            "超分放大" => (System.Windows.Media.Color.FromArgb(50, 236, 98, 145), System.Windows.Media.Color.FromRgb(255, 146, 184)),
+            "精细发丝" or "半透明薄纱" or "毛发飘带" or "4×放大" or "2×放大" => (System.Windows.Media.Color.FromArgb(46, 255, 169, 77), System.Windows.Media.Color.FromRgb(255, 206, 128)),
             _ => (System.Windows.Media.Color.FromArgb(36, 160, 174, 192), System.Windows.Media.Color.FromRgb(196, 206, 218))
         };
         return new Border
@@ -572,6 +601,11 @@ public partial class CutoutWindow : Window
         RunBtn.IsEnabled = !active;
         RunVideoBtn.IsEnabled = !active || cancellableVideo;
         if (cancellableVideo && active) RunVideoBtn.Content = "停止抠图";
+        if (UpscaleRunBtn != null)
+        {
+            UpscaleModelPicker.IsEnabled = UpscaleOutScalePicker.IsEnabled = UpscalePasteBtn.IsEnabled = UpscalePickBtn.IsEnabled = !active;
+            UpscaleRunBtn.IsEnabled = !active;
+        }
         if (SpriteExtractBtn != null)
         {
             SpritePickVideoBtn.IsEnabled = SpritePickPngsBtn.IsEnabled = SpriteModelPicker.IsEnabled =
@@ -605,6 +639,11 @@ public partial class CutoutWindow : Window
             {
                 if (isVideo) LoadSpriteSourceVideo(files[0], autoSkipCutout: ext == ".webm");
                 else LoadSpriteSourcePngs(files);
+                return;
+            }
+            if (UpscaleTab.IsChecked == true && !isVideo)
+            {
+                LoadUpscaleFromFile(files[0]);
                 return;
             }
             if (isVideo)
@@ -807,7 +846,9 @@ public partial class CutoutWindow : Window
         showingOriginal = true;
         PreviewImage.Source = ToBitmapSource(bmp);
         DropHint.Visibility = Visibility.Collapsed;
-        CompareBtn.IsEnabled = CopyBtn.IsEnabled = SaveBtn.IsEnabled = false;
+        WorkZoomBar.Visibility = Visibility.Visible;
+        ResetWorkZoom();
+        CompareBtn.IsEnabled = CopyBtn.IsEnabled = SaveBtn.IsEnabled = SendCutoutToUpscaleBtn.IsEnabled = false;
         ResultMeta.Text = $"原图 {bmp.Width} × {bmp.Height}，点击右上角「开始抠图」。";
     }
 
@@ -839,7 +880,7 @@ public partial class CutoutWindow : Window
             showingOriginal = false;
             PreviewImage.Source = ToBitmapSource(resultBitmap);
             CompareBtn.Content = "查看原图";
-            CompareBtn.IsEnabled = CopyBtn.IsEnabled = SaveBtn.IsEnabled = true;
+            CompareBtn.IsEnabled = CopyBtn.IsEnabled = SaveBtn.IsEnabled = SendCutoutToUpscaleBtn.IsEnabled = true;
             ResultMeta.Text = $"完成 · {model.Name} · {provider} · {ms / 1000.0:0.00}s";
             Status.Text = $"抠图完成（耗时 {ms / 1000.0:0.00} 秒，{provider}），可复制或另存为透明 PNG。";
         }
@@ -858,6 +899,140 @@ public partial class CutoutWindow : Window
             RefreshModelCards();
             if (!IsVisible && engine.HasLoadedSession) idleUnloadTimer.Start();
         }
+    }
+
+    void SwallowMouseDown(object sender, MouseButtonEventArgs e) => e.Handled = true;
+
+    void WorkStageSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        ClampWorkPan();
+        ApplyWorkTransform();
+    }
+
+    void WorkStageMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (sourceBitmap == null) return;
+        double factor = e.Delta > 0 ? 1.25 : (1.0 / 1.25);
+        var pos = e.GetPosition(WorkPreviewBg);
+        SetWorkZoom(workZoom * factor, pos.X, pos.Y);
+        e.Handled = true;
+    }
+
+    void WorkZoomIn(object sender, RoutedEventArgs e) =>
+        SetWorkZoom(workZoom * 1.35, WorkPreviewBg.ActualWidth / 2, WorkPreviewBg.ActualHeight / 2);
+
+    void WorkZoomOut(object sender, RoutedEventArgs e) =>
+        SetWorkZoom(workZoom / 1.35, WorkPreviewBg.ActualWidth / 2, WorkPreviewBg.ActualHeight / 2);
+
+    void WorkZoomReset(object sender, RoutedEventArgs e) => ResetWorkZoom();
+
+    void WorkZoomActual(object sender, RoutedEventArgs e)
+    {
+        if (PreviewImage.Source is not BitmapSource bs) return;
+        var baseRect = GetImageDisplayRect(WorkPreviewBg, PreviewImage, 8);
+        if (baseRect.Width <= 1) return;
+        double dpi = System.Windows.Media.VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        double target = Math.Max(1.0, (bs.PixelWidth / dpi) / baseRect.Width);
+        SetWorkZoom(target, WorkPreviewBg.ActualWidth / 2, WorkPreviewBg.ActualHeight / 2);
+    }
+
+    void ResetWorkZoom()
+    {
+        workZoom = 1.0;
+        workPanX = 0;
+        workPanY = 0;
+        ApplyWorkTransform();
+    }
+
+    void SetWorkZoom(double targetZoom, double anchorX, double anchorY)
+    {
+        if (sourceBitmap == null) return;
+        double newZoom = Math.Clamp(targetZoom, 1.0, 20.0);
+        if (newZoom <= 1.02)
+        {
+            ResetWorkZoom();
+            return;
+        }
+        double ratio = newZoom / workZoom;
+        workPanX = anchorX - (anchorX - workPanX) * ratio;
+        workPanY = anchorY - (anchorY - workPanY) * ratio;
+        workZoom = newZoom;
+        ClampWorkPan();
+        ApplyWorkTransform();
+    }
+
+    void ClampWorkPan()
+    {
+        if (WorkPreviewBg == null) return;
+        if (workZoom <= 1.001)
+        {
+            workZoom = 1.0;
+            workPanX = 0;
+            workPanY = 0;
+            return;
+        }
+        double w = WorkPreviewBg.ActualWidth;
+        double h = WorkPreviewBg.ActualHeight;
+        if (w <= 1 || h <= 1) return;
+        workPanX = Math.Clamp(workPanX, w * (1.0 - workZoom), 0);
+        workPanY = Math.Clamp(workPanY, h * (1.0 - workZoom), 0);
+    }
+
+    void ApplyWorkTransform()
+    {
+        if (WorkScaleTf == null || WorkPanTf == null) return;
+        WorkScaleTf.ScaleX = workZoom;
+        WorkScaleTf.ScaleY = workZoom;
+        WorkPanTf.X = workPanX;
+        WorkPanTf.Y = workPanY;
+        if (WorkZoomLabel != null)
+            WorkZoomLabel.Content = $"{Math.Round(workZoom * 100)}%";
+        if (WorkPreviewBg != null)
+            WorkPreviewBg.Cursor = workZoom > 1.001 ? (panningWork ? Cursors.ScrollAll : Cursors.Hand) : Cursors.Arrow;
+        if (WorkPreviewBg != null && PreviewImage.Source is BitmapSource bs)
+        {
+            var baseRect = GetImageDisplayRect(WorkPreviewBg, PreviewImage, 8);
+            double dpi = System.Windows.Media.VisualTreeHelper.GetDpi(this).PixelsPerDip;
+            double native1to1 = baseRect.Width > 1 ? (bs.PixelWidth / dpi) / baseRect.Width : 1.0;
+            System.Windows.Media.RenderOptions.SetBitmapScalingMode(
+                PreviewImage,
+                workZoom > native1to1 * 1.15 ? System.Windows.Media.BitmapScalingMode.NearestNeighbor : System.Windows.Media.BitmapScalingMode.HighQuality);
+        }
+    }
+
+    void WorkStageMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (sourceBitmap == null) return;
+        if (e.ClickCount == 2)
+        {
+            ResetWorkZoom();
+            return;
+        }
+        if (workZoom <= 1.001) return;
+        panningWork = true;
+        workPanStart = e.GetPosition(WorkPreviewBg);
+        workPanOriginX = workPanX;
+        workPanOriginY = workPanY;
+        WorkPreviewBg.CaptureMouse();
+        WorkPreviewBg.Cursor = Cursors.ScrollAll;
+    }
+
+    void WorkStageMouseMove(object sender, MouseEventArgs e)
+    {
+        if (!panningWork) return;
+        var pos = e.GetPosition(WorkPreviewBg);
+        workPanX = workPanOriginX + (pos.X - workPanStart.X);
+        workPanY = workPanOriginY + (pos.Y - workPanStart.Y);
+        ClampWorkPan();
+        ApplyWorkTransform();
+    }
+
+    void WorkStageMouseUp(object sender, MouseButtonEventArgs e)
+    {
+        if (!panningWork) return;
+        panningWork = false;
+        WorkPreviewBg.ReleaseMouseCapture();
+        ApplyWorkTransform();
     }
 
     void ToggleCompare(object sender, RoutedEventArgs e)
