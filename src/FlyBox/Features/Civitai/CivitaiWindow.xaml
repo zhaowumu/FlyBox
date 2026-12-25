@@ -1,0 +1,188 @@
+<Window x:Class="FlyBox.CivitaiWindow"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:FlyBox"
+ Title="FlyBox · Civitai 画廊" Width="980" Height="680" MinWidth="860" MinHeight="580"
+ WindowStartupLocation="CenterScreen" Background="{DynamicResource CanvasBrush}" Foreground="{DynamicResource InkBrush}"
+ FontFamily="Microsoft YaHei UI" FontSize="13" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
+ <Window.Resources>
+  <ResourceDictionary>
+   <ResourceDictionary.MergedDictionaries>
+    <ResourceDictionary Source="/FlyBox;component/Themes/Controls.xaml"/>
+   </ResourceDictionary.MergedDictionaries>
+   <Style TargetType="ListBox">
+    <Setter Property="Foreground" Value="{DynamicResource InkBrush}"/>
+    <Setter Property="BorderThickness" Value="0"/>
+    <Setter Property="Background" Value="Transparent"/>
+    <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled"/>
+    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+   </Style>
+   <Style TargetType="ListBoxItem">
+    <Setter Property="Padding" Value="0"/>
+    <Setter Property="Margin" Value="0"/>
+    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+    <Setter Property="Template">
+     <Setter.Value>
+      <ControlTemplate TargetType="ListBoxItem">
+       <ContentPresenter/>
+      </ControlTemplate>
+     </Setter.Value>
+    </Setter>
+   </Style>
+  </ResourceDictionary>
+ </Window.Resources>
+ <Grid x:Name="Surface" Background="{DynamicResource CanvasBrush}">
+  <Grid.ColumnDefinitions><ColumnDefinition Width="191"/><ColumnDefinition/></Grid.ColumnDefinitions>
+  <Border Background="{DynamicResource NavBrush}" Padding="14,22">
+   <DockPanel>
+    <StackPanel DockPanel.Dock="Top">
+     <StackPanel Orientation="Horizontal" Margin="6,0,0,32">
+      <local:Fox Width="47" Height="47"/>
+      <StackPanel Margin="9,2,0,0">
+       <TextBlock Text="FlyBox" FontFamily="Segoe UI" FontSize="21" FontWeight="Bold" Foreground="{DynamicResource NavInkBrush}"/>
+       <TextBlock Text="Civitai.red" FontSize="12" Foreground="{DynamicResource NavTextBrush}"/>
+      </StackPanel>
+     </StackPanel>
+     <RadioButton x:Name="FollowingTab" Tag="&#xE716;" Content="关注列表" Checked="Navigate"/>
+     <RadioButton x:Name="SettingsTab" Tag="&#xE713;" Content="账号与设置" Checked="Navigate"/>
+    </StackPanel>
+    <StackPanel Margin="10" VerticalAlignment="Bottom">
+     <TextBlock Foreground="{DynamicResource NavActiveBrush}" Text="●  Civitai.red" Margin="0,0,0,8"/>
+     <TextBlock x:Name="SideSummary" Foreground="{DynamicResource NavTextBrush}" FontSize="12" LineHeight="22" TextWrapping="Wrap"/>
+    </StackPanel>
+   </DockPanel>
+  </Border>
+
+  <DockPanel Grid.Column="1" Margin="26,22,26,18">
+   <Grid DockPanel.Dock="Top" Margin="0,0,0,17">
+    <TextBlock x:Name="Heading" VerticalAlignment="Center" FontSize="23" FontWeight="Bold"/>
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+     <Button x:Name="OpenDataButton" Click="OpenDataFolder" Content="打开图库目录" Background="{DynamicResource AccentSoftBrush}" Foreground="{DynamicResource AccentInkBrush}"/>
+    </StackPanel>
+   </Grid>
+   <StackPanel DockPanel.Dock="Bottom" Margin="2,10,0,0">
+    <ProgressBar x:Name="SyncBar" Height="4" BorderThickness="0" Foreground="{DynamicResource AccentBrush}" Margin="0,0,0,8" Visibility="Collapsed"/>
+    <TextBlock x:Name="Status" Style="{StaticResource Minor}" Text="连接 civitai.red 管理关注的画师与本地 SQLite 图库（flybox.db）。"/>
+   </StackPanel>
+
+   <Grid>
+    <!-- 关注列表页 -->
+    <DockPanel x:Name="FollowingPage">
+     <Border x:Name="SetupBanner" DockPanel.Dock="Top" Background="{DynamicResource AccentSoftBrush}" CornerRadius="12" Padding="16,11" Margin="0,0,0,12" Visibility="Collapsed">
+      <DockPanel>
+       <Button DockPanel.Dock="Right" Click="GoSettings" Style="{StaticResource Main}" Content="去配置" Padding="14,7" Margin="12,0,0,0"/>
+       <TextBlock VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource AccentInkBrush}" FontWeight="SemiBold" Text="尚未配置 Civitai.red 账号，请先在「账号与设置」填入 API Key 或一键导入旧版 config.ini。"/>
+      </DockPanel>
+     </Border>
+
+     <Border DockPanel.Dock="Top" Style="{StaticResource Sheet}" Padding="16,12" Margin="0,0,0,14">
+      <DockPanel>
+       <Button x:Name="BatchSyncButton" DockPanel.Dock="Right" Click="SyncFilteredCreators" Content="⚡ 批量追更" Padding="14,8" Margin="8,0,0,0" ToolTip="按当前筛选列表依次快速追更（建议先切到 ★ 特别关注）"/>
+       <Button x:Name="RefreshButton" DockPanel.Dock="Right" Click="RefreshFollowing" Style="{StaticResource Main}" Content="刷新关注列表" Padding="14,8" Margin="10,0,0,0"/>
+       <ComboBox x:Name="FilterBox" DockPanel.Dock="Right" Width="124" Padding="8,6" SelectedIndex="0" Margin="10,0,0,0" SelectionChanged="FilterChanged">
+        <ComboBoxItem>全部画师</ComboBoxItem>
+        <ComboBoxItem>★ 特别关注</ComboBoxItem>
+        <ComboBoxItem>本地已有图</ComboBoxItem>
+       </ComboBox>
+       <Grid>
+        <TextBox x:Name="SearchBox" TextChanged="SearchChanged" Padding="10,7"/>
+        <TextBlock IsHitTestVisible="False" Margin="12,0" VerticalAlignment="Center" Foreground="{DynamicResource HintBrush}" Text="搜索画师用户名…">
+         <TextBlock.Style>
+          <Style TargetType="TextBlock">
+           <Setter Property="Visibility" Value="Hidden"/>
+           <Style.Triggers>
+            <DataTrigger Binding="{Binding Text,ElementName=SearchBox}" Value="">
+             <Setter Property="Visibility" Value="Visible"/>
+            </DataTrigger>
+           </Style.Triggers>
+          </Style>
+         </TextBlock.Style>
+        </TextBlock>
+       </Grid>
+      </DockPanel>
+     </Border>
+
+     <Border Style="{StaticResource Sheet}" Padding="16,12">
+      <DockPanel>
+       <DockPanel DockPanel.Dock="Top" Margin="2,0,2,10">
+        <TextBlock x:Name="CountLabel" Style="{StaticResource H2}" Text="关注的画师" VerticalAlignment="Center"/>
+        <TextBlock x:Name="StatsBadge" DockPanel.Dock="Right" Style="{StaticResource Minor}" VerticalAlignment="Center" HorizontalAlignment="Right"/>
+       </DockPanel>
+       <Grid>
+        <StackPanel x:Name="EmptyState" VerticalAlignment="Center" HorizontalAlignment="Center">
+         <Border Background="{DynamicResource AccentSoftBrush}" Padding="13" CornerRadius="24" HorizontalAlignment="Center">
+          <TextBlock FontFamily="Segoe MDL2 Assets" FontSize="23" Foreground="{DynamicResource AccentBrush}" Text="&#xE716;"/>
+         </Border>
+         <TextBlock x:Name="EmptyTitle" Margin="0,12,0,6" FontWeight="SemiBold" FontSize="15" Text="暂无关注列表" HorizontalAlignment="Center"/>
+         <TextBlock x:Name="EmptyHint" Style="{StaticResource Minor}" Text="点击右上角「刷新关注列表」从 civitai.red 拉取你关注的画师。" HorizontalAlignment="Center" TextAlignment="Center" MaxWidth="420"/>
+        </StackPanel>
+
+        <ListBox x:Name="CreatorList" VirtualizingStackPanel.IsVirtualizing="True" VirtualizingStackPanel.VirtualizationMode="Recycling">
+         <ListBox.ItemTemplate>
+          <DataTemplate>
+           <Border BorderThickness="0,0,0,1" BorderBrush="{DynamicResource OutlineBrush}" Padding="6,11">
+            <DockPanel>
+             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+              <Button Content="⚡ 追更" Click="QuickSyncCreator" Tag="{Binding Username}" Padding="10,5" Margin="0,0,6,0" ToolTip="从最新作品开始增量拉取并下载新图"/>
+              <Button Content="全量" Click="FullSyncCreator" Tag="{Binding Username}" Padding="9,5" Margin="0,0,6,0" ToolTip="全量同步并补齐该画师历史作品"/>
+              <Button Content="主页 ↗" Click="OpenProfile" Tag="{Binding Username}" Style="{StaticResource Link}" Padding="7,5"/>
+              <Button Content="目录" Click="OpenCreatorFolder" Tag="{Binding LocalFolder}" Visibility="{Binding FolderVisibility}" Padding="9,5" Margin="4,0,0,0"/>
+             </StackPanel>
+             <Button DockPanel.Dock="Left" Click="ToggleStar" Tag="{Binding Username}" Content="{Binding StarGlyph}" Foreground="{Binding StarBrush}" Background="Transparent" FontSize="16" Padding="6,4" Margin="0,0,8,0" ToolTip="置顶特别关注"/>
+             <StackPanel VerticalAlignment="Center">
+              <TextBlock Text="{Binding Username}" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+              <TextBlock Text="{Binding Detail}" Style="{StaticResource Minor}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
+             </StackPanel>
+            </DockPanel>
+           </Border>
+          </DataTemplate>
+         </ListBox.ItemTemplate>
+        </ListBox>
+       </Grid>
+      </DockPanel>
+     </Border>
+    </DockPanel>
+
+    <!-- 账号与设置页 -->
+    <ScrollViewer x:Name="SettingsPage" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
+     <StackPanel>
+      <Border Style="{StaticResource Sheet}" Padding="20" Margin="0,0,0,14">
+       <StackPanel>
+        <DockPanel>
+         <Button DockPanel.Dock="Right" Click="ImportLegacyIni" Content="导入旧版 config.ini…" Style="{StaticResource Link}" Padding="6,2"/>
+         <TextBlock Text="Civitai.red 账号认证" Style="{StaticResource H2}" VerticalAlignment="Center"/>
+        </DockPanel>
+        <TextBlock Style="{StaticResource Minor}" Margin="0,8,0,14" Text="仅在本地保存并用于访问 civitai.red API，支持一键导入之前 CivitaiSyncTool 的 config.ini。"/>
+        <Grid Margin="0,0,0,12">
+         <Grid.ColumnDefinitions><ColumnDefinition Width="95"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+         <TextBlock Text="API Key" VerticalAlignment="Center"/>
+         <TextBox x:Name="ApiKeyBox" Grid.Column="1" Margin="0,0,10,0"/>
+         <Button x:Name="VerifyButton" Grid.Column="2" Content="验证并读取用户名" Click="VerifyKey" Style="{StaticResource Main}"/>
+        </Grid>
+        <Grid>
+         <Grid.ColumnDefinitions><ColumnDefinition Width="95"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+         <TextBlock Text="用户名" VerticalAlignment="Center"/>
+         <TextBox x:Name="UsernameBox" Grid.Column="1" Margin="0,0,10,0"/>
+         <Button Content="保存账号" Click="SaveAccount" Grid.Column="2"/>
+        </Grid>
+       </StackPanel>
+      </Border>
+
+      <Border Style="{StaticResource Sheet}" Padding="20">
+       <StackPanel>
+        <DockPanel>
+         <Button x:Name="ReindexDbButton" DockPanel.Dock="Right" Click="ReindexDatabase" Content="重建 flybox.db 索引" Style="{StaticResource Link}" Padding="6,2"/>
+         <TextBlock Text="本地图库目录与 SQLite 数据库" Style="{StaticResource H2}" VerticalAlignment="Center"/>
+        </DockPanel>
+        <DockPanel Margin="0,14,0,10">
+         <Button Content="选择目录" DockPanel.Dock="Right" Click="ChooseDataFolder"/>
+         <TextBlock x:Name="DataFolderLabel" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,12,0"/>
+        </DockPanel>
+        <TextBlock Style="{StaticResource Minor}" Text="图片继续按原有「作者/分级/ID」目录保存；元数据、防重下忽略标记、评分和角色数据统一存在该目录的 flybox.db（SQLite）中。"/>
+       </StackPanel>
+      </Border>
+     </StackPanel>
+    </ScrollViewer>
+   </Grid>
+  </DockPanel>
+ </Grid>
+</Window>

@@ -1,0 +1,585 @@
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media.Imaging;
+using Forms = System.Windows.Forms;
+
+namespace FlyBox;
+
+public partial class CutoutWindow : Window
+{
+    readonly App app;
+    readonly CutoutEngine engine;
+    readonly GpuInfo gpu;
+    readonly CancellationTokenSource lifetime = new();
+    readonly System.Windows.Threading.DispatcherTimer idleUnloadTimer = new() { Interval = TimeSpan.FromSeconds(60) };
+    Bitmap? sourceBitmap;
+    Bitmap? resultBitmap;
+    string? sourceFileName;
+    string? videoInputPath;
+    string? videoOutputPath;
+    bool showingOriginal;
+    bool busy;
+    CancellationTokenSource? currentOp;
+
+    internal bool Busy => busy;
+
+    internal CutoutWindow(App owner)
+    {
+        app = owner;
+        engine = new CutoutEngine(app.Root, app.Settings.Media);
+        gpu = CutoutEngine.DetectGpu();
+        InitializeComponent();
+        ModelPicker.ItemsSource = CutoutEngine.ImageModels.Select(m => CutoutEngine.ChoiceLabel(m, gpu)).ToList();
+        ModelPicker.SelectedIndex = 0;
+        VideoModelPicker.ItemsSource = CutoutEngine.VideoModels.Select(m => CutoutEngine.ChoiceLabel(m, gpu)).ToList();
+        VideoModelPicker.SelectedIndex = 0;
+        WorkTab.IsChecked = true;
+        PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.V && Keyboard.Modifiers == ModifierKeys.Control)
+            {
+                e.Handled = true;
+                PasteImage(this, e);
+            }
+        };
+        idleUnloadTimer.Tick += (_, _) =>
+        {
+            idleUnloadTimer.Stop();
+            if (!IsVisible && !busy && engine.HasLoadedSession)
+            {
+                engine.Unload();
+                RefreshModelCards();
+            }
+        };
+        Closing += (_, e) =>
+        {
+            if (!lifetime.IsCancellationRequested)
+            {
+                e.Cancel = true;
+                Hide();
+                if (!busy && engine.HasLoadedSession) idleUnloadTimer.Start();
+            }
+        };
+        RefreshModelCards();
+    }
+
+    internal void Reveal()
+    {
+        idleUnloadTimer.Stop();
+        RefreshModelCards();
+        Show();
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        Activate();
+        Desktop.SetForegroundWindow(this.Handle());
+    }
+
+    internal void Terminate()
+    {
+        idleUnloadTimer.Stop();
+        lifetime.Cancel();
+        currentOp?.Cancel();
+        engine.Dispose();
+        sourceBitmap?.Dispose();
+        resultBitmap?.Dispose();
+    }
+
+    CutoutModelSpec SelectedModel =>
+        CutoutEngine.ImageModels[Math.Clamp(ModelPicker.SelectedIndex, 0, CutoutEngine.ImageModels.Length - 1)];
+    CutoutModelSpec SelectedVideoModel =>
+        CutoutEngine.VideoModels[Math.Clamp(VideoModelPicker.SelectedIndex, 0, CutoutEngine.VideoModels.Length - 1)];
+
+    void Navigate(object sender, RoutedEventArgs e)
+    {
+        if (ModelsPage == null) return;
+        WorkPage.Visibility = sender == WorkTab ? Visibility.Visible : Visibility.Collapsed;
+        VideoPage.Visibility = sender == VideoTab ? Visibility.Visible : Visibility.Collapsed;
+        ModelsPage.Visibility = sender == ModelsTab ? Visibility.Visible : Visibility.Collapsed;
+        Heading.Text = sender == WorkTab ? "图片抠图" : sender == VideoTab ? "视频抠图" : "模型管理";
+        if (sender == ModelsTab) RefreshModelCards();
+    }
+
+    void ModelChanged(object sender, SelectionChangedEventArgs e) => UpdateRunButtonLabel();
+    void VideoModelChanged(object sender, SelectionChangedEventArgs e) => UpdateRunButtonLabel();
+
+    void UpdateRunButtonLabel()
+    {
+        if (RunBtn == null || RunVideoBtn == null) return;
+        if (busy) return;
+        var model = SelectedModel;
+        RunBtn.Content = engine.IsDownloaded(model) ? "✂️ 开始抠图" : $"下载并抠图 ({model.SizeHint})";
+        var vModel = SelectedVideoModel;
+        RunVideoBtn.Content = engine.IsDownloaded(vModel) ? "🎬 开始视频抠图" : $"下载并抠图 ({vModel.SizeHint})";
+    }
+
+    void ToggleCpuMode(object sender, RoutedEventArgs e)
+    {
+        if (busy) { UseCpuCheck.IsChecked = engine.ForceCpu; return; }
+        engine.ForceCpu = UseCpuCheck.IsChecked == true;
+        RefreshModelCards();
+        Status.Text = engine.ForceCpu
+            ? "已切换为仅 CPU 模式（已限制最多使用一半核心，防止整机卡死）。"
+            : "已切换为优先 GPU（DirectML）加速模式。";
+    }
+
+    void ReleaseVram(object sender, RoutedEventArgs e)
+    {
+        if (busy) return;
+        engine.Unload();
+        RefreshModelCards();
+        Status.Text = "已卸载模型并释放显存。";
+    }
+
+    void RefreshModelCards()
+    {
+        int ready = CutoutEngine.Models.Count(engine.IsDownloaded);
+        string gpuLine = gpu.HasGpu ? $"{gpu.ShortName} · {gpu.VramGb:0.#}G" : "未检测到独显";
+        SideInfo.Text = $"显卡   {gpuLine}\n模型   {ready} / {CutoutEngine.Models.Length} 已就绪\n模式   {(engine.ForceCpu ? "CPU (限半核)" : "优先 DirectML")}\n显存   {engine.LoadedSummary}";
+        if (ReleaseVramBtn != null) ReleaseVramBtn.IsEnabled = !busy && engine.HasLoadedSession;
+        UpdateRunButtonLabel();
+
+        ModelCards.Children.Clear();
+        foreach (var model in CutoutEngine.Models)
+        {
+            var m = model;
+            bool installed = engine.IsDownloaded(m);
+
+            var card = new Border { Style = (Style)FindResource("Sheet"), Padding = new Thickness(20, 16, 20, 16), Margin = new Thickness(0, 0, 0, 12) };
+            var dock = new DockPanel();
+
+            var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(14, 0, 0, 0) };
+            if (!installed)
+            {
+                var dl = new Button { Content = $"下载 ({m.SizeHint})", Style = (Style)FindResource("Main"), IsEnabled = !busy };
+                dl.Click += async (_, _) => await DownloadModelInteractiveAsync(m);
+                actions.Children.Add(dl);
+            }
+            else
+            {
+                var use = new Button { Content = "选用", Margin = new Thickness(0, 0, 8, 0), IsEnabled = !busy };
+                use.Click += (_, _) =>
+                {
+                    if (m.VideoOnly)
+                    {
+                        VideoModelPicker.SelectedIndex = Array.IndexOf(CutoutEngine.VideoModels, m);
+                        VideoTab.IsChecked = true;
+                    }
+                    else
+                    {
+                        ModelPicker.SelectedIndex = Array.IndexOf(CutoutEngine.ImageModels, m);
+                        WorkTab.IsChecked = true;
+                    }
+                };
+                var del = new Button { Content = "删除", IsEnabled = !busy };
+                del.Click += (_, _) =>
+                {
+                    try { engine.DeleteModel(m); Status.Text = $"已删除 {m.Name}。"; RefreshModelCards(); }
+                    catch { Status.Text = "删除失败，请稍后重试。"; }
+                };
+                actions.Children.Add(use);
+                actions.Children.Add(del);
+            }
+            DockPanel.SetDock(actions, Dock.Right);
+            dock.Children.Add(actions);
+
+            var left = new StackPanel();
+            string fit = $"{CutoutEngine.VramRequirement(m)} · {CutoutEngine.FitTag(m, gpu)}";
+            var title = new TextBlock { Text = $"{m.Name}   ·   {(installed ? "已就绪" : "未下载")}", Style = (Style)FindResource("H2") };
+            var desc = new TextBlock { Text = $"{fit}   ·   {m.SizeHint}\n{m.Description}", Style = (Style)FindResource("Minor"), LineHeight = 20, Margin = new Thickness(0, 6, 0, 0) };
+            left.Children.Add(title);
+            left.Children.Add(desc);
+            dock.Children.Add(left);
+
+            card.Child = dock;
+            ModelCards.Children.Add(card);
+        }
+    }
+
+    async Task<bool> DownloadModelInteractiveAsync(CutoutModelSpec model)
+    {
+        if (busy) return false;
+        SetBusy(true, true);
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        currentOp = cts;
+        var progress = new Progress<(double Percent, string Text)>(p =>
+        {
+            BusyBar.IsIndeterminate = p.Percent <= 0;
+            BusyBar.Value = p.Percent;
+            Status.Text = p.Text;
+        });
+        try
+        {
+            Status.Text = $"正在连接下载 {model.Name}…";
+            await engine.DownloadModelAsync(model, progress, cts.Token);
+            Status.Text = $"{model.Name} 下载完成，可以开始抠图了。";
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            Status.Text = "已取消模型下载。";
+            return false;
+        }
+        catch (Exception ex)
+        {
+            Status.Text = $"模型下载失败：{ex.Message}（可在「媒体下载 → 引擎与设置」检查网络代理）。";
+            return false;
+        }
+        finally
+        {
+            currentOp = null;
+            SetBusy(false, false);
+            RefreshModelCards();
+        }
+    }
+
+    void SetBusy(bool active, bool showBar, bool cancellableVideo = false)
+    {
+        busy = active;
+        ModelPicker.IsEnabled = PasteBtn.IsEnabled = PickBtn.IsEnabled = UseCpuCheck.IsEnabled = !active;
+        if (ReleaseVramBtn != null) ReleaseVramBtn.IsEnabled = !active && engine.HasLoadedSession;
+        VideoModelPicker.IsEnabled = VideoFormatPicker.IsEnabled = VideoHeightPicker.IsEnabled = VideoFpsPicker.IsEnabled = PickVideoBtn.IsEnabled = !active;
+        RunBtn.IsEnabled = !active;
+        RunVideoBtn.IsEnabled = !active || cancellableVideo;
+        if (cancellableVideo && active) RunVideoBtn.Content = "停止抠图";
+        BusyBar.Visibility = showBar ? Visibility.Visible : Visibility.Collapsed;
+        if (showBar) { BusyBar.IsIndeterminate = true; BusyBar.Value = 0; }
+        if (!active) UpdateRunButtonLabel();
+    }
+
+    void WindowDragOver(object sender, DragEventArgs e)
+    {
+        e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    void WindowDrop(object sender, DragEventArgs e)
+    {
+        if (busy) return;
+        if (e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0)
+        {
+            string ext = Path.GetExtension(files[0]).ToLowerInvariant();
+            if (ext is ".mp4" or ".webm" or ".mov" or ".mkv" or ".avi" or ".gif")
+                LoadVideoFile(files[0]);
+            else
+                LoadSourceFromFile(files[0]);
+        }
+    }
+
+    void PickVideo(object sender, RoutedEventArgs e)
+    {
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "选择要抠图的视频",
+            Filter = "视频文件 (*.mp4;*.webm;*.mov;*.mkv;*.avi;*.gif)|*.mp4;*.webm;*.mov;*.mkv;*.avi;*.gif|所有文件 (*.*)|*.*"
+        };
+        if (dlg.ShowDialog(this) == true) LoadVideoFile(dlg.FileName);
+    }
+
+    void LoadVideoFile(string path)
+    {
+        videoInputPath = path;
+        videoOutputPath = null;
+        RevealVideoBtn.Visibility = Visibility.Collapsed;
+        VideoFileLabel.Text = path;
+        VideoTab.IsChecked = true;
+        try
+        {
+            string? ff = FFmpegLocator.Find();
+            if (ff == null)
+            {
+                VideoProbeLabel.Text = "未检测到 FFmpeg，请先在偏好设置中一键安装必需组件。";
+                return;
+            }
+            var info = VideoCutoutEngine.Probe(ff, path);
+            VideoProbeLabel.Text = $"分辨率 {info.Width} × {info.Height}   ·   {info.Fps:0.#} FPS   ·   时长 {info.DurationSeconds:0.0} 秒";
+            VideoResultTitle.Text = "已加载视频，准备就绪";
+            Status.Text = $"已载入视频：{Path.GetFileName(path)}。";
+        }
+        catch (Exception ex)
+        {
+            VideoProbeLabel.Text = ex.Message;
+            Status.Text = ex.Message;
+        }
+    }
+
+    async void RunVideoCutout(object sender, RoutedEventArgs e)
+    {
+        if (busy && currentOp != null)
+        {
+            currentOp.Cancel();
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(videoInputPath) || !File.Exists(videoInputPath))
+        {
+            Status.Text = "请先选择或拖入一个视频文件。";
+            return;
+        }
+        var model = SelectedVideoModel;
+        if (!engine.IsDownloaded(model))
+        {
+            bool ok = await DownloadModelInteractiveAsync(model);
+            if (!ok) return;
+        }
+
+        var format = (VideoCutoutFormat)Math.Clamp(VideoFormatPicker.SelectedIndex, 0, 3);
+        string ext = format switch
+        {
+            VideoCutoutFormat.GreenScreenMp4 => ".mp4",
+            VideoCutoutFormat.TransparentWebP => ".webp",
+            VideoCutoutFormat.TransparentGif => ".gif",
+            _ => ".webm"
+        };
+        int maxH = VideoHeightPicker.SelectedIndex switch { 1 => 720, 2 => 1080, _ => 0 };
+        int targetFps = VideoFpsPicker.SelectedIndex switch { 1 => 15, 2 => 24, 3 => 30, _ => 0 };
+
+        string dir = Path.GetDirectoryName(videoInputPath)!;
+        string stem = Path.GetFileNameWithoutExtension(videoInputPath);
+        string outPath = Path.Combine(dir, $"{stem}-cutout{ext}");
+        for (int i = 1; i < 100 && File.Exists(outPath); i++)
+            outPath = Path.Combine(dir, $"{stem}-cutout ({i}){ext}");
+
+        SetBusy(true, true, cancellableVideo: true);
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        currentOp = cts;
+        RevealVideoBtn.Visibility = Visibility.Collapsed;
+        VideoResultTitle.Text = $"正在使用 {model.Name} 逐帧抠图…";
+        var progress = new Progress<(double Percent, string Text)>(p =>
+        {
+            BusyBar.IsIndeterminate = p.Percent <= 0;
+            BusyBar.Value = p.Percent;
+            Status.Text = p.Text;
+            VideoResultHint.Text = p.Text;
+        });
+
+        try
+        {
+            var res = await CutoutEngine.RunLowPriorityAsync(() => VideoCutoutEngine.ProcessVideo(
+                engine, model, videoInputPath, outPath, format, targetFps, maxH, progress, cts.Token), cts.Token);
+            videoOutputPath = res.OutputPath;
+            VideoResultTitle.Text = $"完成 · {Path.GetFileName(res.OutputPath)}";
+            VideoResultHint.Text = $"共处理 {res.Frames} 帧，耗时 {res.ElapsedMs / 1000.0:0.1} 秒（{res.Provider}）。";
+            RevealVideoBtn.Visibility = Visibility.Visible;
+            Status.Text = "视频抠图已完成：" + Path.GetFileName(res.OutputPath);
+        }
+        catch (OperationCanceledException)
+        {
+            try { if (File.Exists(outPath)) File.Delete(outPath); } catch { }
+            VideoResultTitle.Text = "已取消视频抠图";
+            Status.Text = "已取消视频抠图。";
+        }
+        catch (Exception ex)
+        {
+            try { if (File.Exists(outPath)) File.Delete(outPath); } catch { }
+            VideoResultTitle.Text = "视频抠图失败";
+            VideoResultHint.Text = ex.Message;
+            Status.Text = "视频抠图失败：" + ex.Message;
+        }
+        finally
+        {
+            currentOp = null;
+            SetBusy(false, false);
+            RefreshModelCards();
+            if (!IsVisible && engine.HasLoadedSession) idleUnloadTimer.Start();
+        }
+    }
+
+    void RevealVideoOutput(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(videoOutputPath) || !File.Exists(videoOutputPath)) return;
+        try
+        {
+            Process.Start(new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"))
+            { UseShellExecute = false, ArgumentList = { "/select,", videoOutputPath } });
+        }
+        catch { Status.Text = "无法打开文件所在位置。"; }
+    }
+
+    void PickFile(object sender, RoutedEventArgs e)
+    {
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "选择要抠图的图片",
+            Filter = "图片文件 (*.png;*.jpg;*.jpeg;*.webp;*.bmp)|*.png;*.jpg;*.jpeg;*.webp;*.bmp|所有文件 (*.*)|*.*"
+        };
+        if (dlg.ShowDialog(this) == true) LoadSourceFromFile(dlg.FileName);
+    }
+
+    void PasteImage(object sender, RoutedEventArgs e)
+    {
+        if (busy) return;
+        try
+        {
+            if (Clipboard.ContainsFileDropList())
+            {
+                var files = Clipboard.GetFileDropList();
+                if (files.Count > 0 && files[0] is string path && File.Exists(path))
+                {
+                    LoadSourceFromFile(path);
+                    return;
+                }
+            }
+            if (Forms.Clipboard.ContainsImage() && Forms.Clipboard.GetImage() is System.Drawing.Image img)
+            {
+                using (img)
+                {
+                    SetSourceBitmap(new Bitmap(img), "clipboard");
+                    Status.Text = $"已从剪贴板载入图片（{sourceBitmap!.Width} × {sourceBitmap.Height}）。";
+                }
+                return;
+            }
+            Status.Text = "剪贴板里没有图片，请先截图或复制图片文件。";
+        }
+        catch { Status.Text = "读取剪贴板图片失败，请重试。"; }
+    }
+
+    void LoadSourceFromFile(string path)
+    {
+        try
+        {
+            using var fs = File.OpenRead(path);
+            using var temp = new Bitmap(fs);
+            SetSourceBitmap(new Bitmap(temp), Path.GetFileNameWithoutExtension(path));
+            Status.Text = $"已载入：{Path.GetFileName(path)}（{sourceBitmap!.Width} × {sourceBitmap.Height}）。";
+            WorkTab.IsChecked = true;
+        }
+        catch { Status.Text = "无法读取该图片，请确认格式为 PNG / JPG / WebP / BMP。"; }
+    }
+
+    void SetSourceBitmap(Bitmap bmp, string name)
+    {
+        sourceBitmap?.Dispose();
+        resultBitmap?.Dispose();
+        sourceBitmap = bmp;
+        resultBitmap = null;
+        sourceFileName = name;
+        showingOriginal = true;
+        PreviewImage.Source = ToBitmapSource(bmp);
+        DropHint.Visibility = Visibility.Collapsed;
+        CompareBtn.IsEnabled = CopyBtn.IsEnabled = SaveBtn.IsEnabled = false;
+        ResultMeta.Text = $"原图 {bmp.Width} × {bmp.Height}，点击右上角「开始抠图」。";
+    }
+
+    async void RunCutout(object sender, RoutedEventArgs e)
+    {
+        if (busy) return;
+        if (sourceBitmap == null) { Status.Text = "请先拖入、选择或粘贴一张图片。"; return; }
+
+        var model = SelectedModel;
+        if (!engine.IsDownloaded(model))
+        {
+            bool ok = await DownloadModelInteractiveAsync(model);
+            if (!ok) return;
+        }
+
+        SetBusy(true, true);
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        currentOp = cts;
+        var statusProgress = new Progress<string>(msg => Status.Text = msg);
+        Status.Text = $"准备使用 {model.Name} 本地抠图…";
+        try
+        {
+            using var clone = new Bitmap(sourceBitmap);
+            var (cutout, provider, ms) = await CutoutEngine.RunLowPriorityAsync(
+                () => engine.RemoveBackground(clone, model, cts.Token, onStatus: msg => ((IProgress<string>)statusProgress).Report(msg)),
+                cts.Token);
+            resultBitmap?.Dispose();
+            resultBitmap = cutout;
+            showingOriginal = false;
+            PreviewImage.Source = ToBitmapSource(resultBitmap);
+            CompareBtn.Content = "查看原图";
+            CompareBtn.IsEnabled = CopyBtn.IsEnabled = SaveBtn.IsEnabled = true;
+            ResultMeta.Text = $"完成 · {model.Name} · {provider} · {ms / 1000.0:0.00}s";
+            Status.Text = $"抠图完成（耗时 {ms / 1000.0:0.00} 秒，{provider}），可复制或另存为透明 PNG。";
+        }
+        catch (OperationCanceledException)
+        {
+            Status.Text = "已取消抠图。";
+        }
+        catch (Exception ex)
+        {
+            Status.Text = "抠图失败：" + ex.Message;
+        }
+        finally
+        {
+            currentOp = null;
+            SetBusy(false, false);
+            RefreshModelCards();
+            if (!IsVisible && engine.HasLoadedSession) idleUnloadTimer.Start();
+        }
+    }
+
+    void ToggleCompare(object sender, RoutedEventArgs e)
+    {
+        if (sourceBitmap == null || resultBitmap == null) return;
+        showingOriginal = !showingOriginal;
+        PreviewImage.Source = ToBitmapSource(showingOriginal ? sourceBitmap : resultBitmap);
+        CompareBtn.Content = showingOriginal ? "查看抠图" : "查看原图";
+    }
+
+    void CopyResult(object sender, RoutedEventArgs e)
+    {
+        if (resultBitmap == null) return;
+        try
+        {
+            using var pngStream = new MemoryStream();
+            resultBitmap.Save(pngStream, ImageFormat.Png);
+            var data = new Forms.DataObject();
+            data.SetData("PNG", false, new MemoryStream(pngStream.ToArray()));
+            data.SetData(Forms.DataFormats.Bitmap, true, resultBitmap);
+            Forms.Clipboard.SetDataObject(data, true, 5, 60);
+            Status.Text = "已复制透明 PNG 到剪贴板。";
+        }
+        catch { Status.Text = "剪贴板繁忙，请重试或直接另存为 PNG。"; }
+    }
+
+    void SaveResult(object sender, RoutedEventArgs e)
+    {
+        if (resultBitmap == null) return;
+        var dlg = new Microsoft.Win32.SaveFileDialog
+        {
+            Title = "保存透明 PNG",
+            Filter = "PNG 图片 (*.png)|*.png",
+            FileName = $"{sourceFileName ?? "FlyBox"}-cutout.png"
+        };
+        if (dlg.ShowDialog(this) != true) return;
+        try
+        {
+            resultBitmap.Save(dlg.FileName, ImageFormat.Png);
+            Status.Text = "已保存：" + Path.GetFileName(dlg.FileName);
+        }
+        catch { Status.Text = "保存失败，请检查目录权限。"; }
+    }
+
+    void OpenModelsFolder(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var dir = Path.Combine(app.Root, "Models");
+            Directory.CreateDirectory(dir);
+            Process.Start(new ProcessStartInfo(dir) { UseShellExecute = true });
+        }
+        catch { Status.Text = "无法打开模型目录。"; }
+    }
+
+    static BitmapImage ToBitmapSource(Bitmap bmp)
+    {
+        using var ms = new MemoryStream();
+        bmp.Save(ms, ImageFormat.Png);
+        ms.Position = 0;
+        var img = new BitmapImage();
+        img.BeginInit();
+        img.CacheOption = BitmapCacheOption.OnLoad;
+        img.StreamSource = ms;
+        img.EndInit();
+        img.Freeze();
+        return img;
+    }
+}

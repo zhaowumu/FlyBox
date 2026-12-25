@@ -24,7 +24,9 @@ public partial class App : Application
     internal AppUpdates Updates=>updates??=new(this);
     internal bool CanRestart(bool automatic)=>!capturing && !Dispatcher.HasShutdownStarted && !Components.Installing &&
         recorder?.Active!=true && recorder?.IsVisible!=true && recorder?.InstallButton.IsEnabled!=false &&
-        media?.BlocksRestart!=true && media?.IsVisible!=true && network?.IsVisible!=true &&
+        media?.BlocksRestart!=true && media?.IsVisible!=true && civitai?.IsVisible!=true && civitai?.Busy!=true &&
+        cutout?.IsVisible!=true && cutout?.Busy!=true &&
+        companion?.IsVisible!=true && network?.IsVisible!=true &&
         !NetworkWindow.Installing && Monitor.SystemMeter.Enabled==false && menu?.IsVisible!=true &&
         (preferences==null || (!automatic && !preferences.HasUnsavedKeys)) &&
         (!automatic || copiedLinks?.ShowingPrompt!=true);
@@ -69,6 +71,9 @@ public partial class App : Application
     EventWaitHandle? mediaSignal;
     RegisteredWaitHandle? mediaListener;
     MediaWindow? media;
+    CivitaiWindow? civitai;
+    CutoutWindow? cutout;
+    CompanionCard? companion;
     ClipboardDownloads? copiedLinks;
     internal bool ListeningForLinks => copiedLinks?.Enabled==true;
     internal void DismissLinkPrompt() => copiedLinks?.Dismiss();
@@ -98,6 +103,36 @@ public partial class App : Application
         media ??= new MediaWindow(this);
         media.Reveal();
     }
+    internal void ShowCivitai()
+    {
+        if (capturing) return;
+        menu?.Hide();
+        civitai ??= new CivitaiWindow(this);
+        civitai.Reveal();
+    }
+    internal void ShowCutout()
+    {
+        if (capturing) return;
+        menu?.Hide();
+        cutout ??= new CutoutWindow(this);
+        cutout.Reveal();
+    }
+    internal void ToggleCompanion(Point anchor)
+    {
+        if (capturing) return;
+        menu?.Hide();
+        companion ??= new CompanionCard(this);
+        companion.Toggle(anchor);
+    }
+    internal void SyncPetAvatar()
+    {
+        if (pet == null) return;
+        var st = CompanionStore.Load(Root);
+        var ch = string.IsNullOrEmpty(st.PetCharacterId)
+            ? null
+            : st.Characters.Find(c => c.Id == st.PetCharacterId);
+        pet.SetCharacterAvatar(ch?.AvatarPath, ch == null ? null : $"{ch.Name} ({ch.StageName})");
+    }
     internal string RecordKeyLabel => string.IsNullOrEmpty(Settings.Recording.RecordKey) ? "未设置" :
         Keys?.Ready(1)==true ? Settings.Recording.RecordKey : "快捷键占用";
     internal void ShowRecorder()
@@ -111,6 +146,7 @@ public partial class App : Application
     {
         copiedLinks?.Dismiss();
         menu?.Hide();
+        companion?.Hide();
         pet.Hide();
     }
     internal void RestorePet()
@@ -122,6 +158,8 @@ public partial class App : Application
     {
         if (recorder?.Active == true && !await recorder.Stop()) return;
         copiedLinks?.Dispose();
+        civitai?.Terminate();
+        cutout?.Terminate();
         if (media != null) await media.StopTasks();
         Shutdown();
     }
@@ -222,6 +260,7 @@ public partial class App : Application
         catch (Exception error) when (error is IOException or JsonException or UnauthorizedAccessException) { }
 
         Settings.Media ??= new();
+        Settings.Civitai ??= new();
         Settings.Recording ??= new();
         Settings.Updates ??= new();
         Palette.Apply(this,Settings.Dark);
@@ -248,6 +287,8 @@ public partial class App : Application
             (_, _) => Dispatcher.InvokeAsync(ShowRecorder), null, Timeout.Infinite, false);
         pet.Dropped += pos => { Settings.Location = pos; Save(); };
         pet.Open += menu.Reveal;
+        pet.OpenCompanion += ToggleCompanion;
+        SyncPetAvatar();
         tray.MouseClick += (_, _) => { if (!capturing) menu.Reveal(Forms.Cursor.Position); };
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += DisplayChanged;
         if (!Settings.Hidden) pet.Display(Settings.Location);
@@ -311,6 +352,7 @@ public partial class App : Application
         try
         {
             menu?.Hide();
+            companion?.Hide();
             pet.Hide();
             await Task.Delay(140);
             Rectangle area = Forms.SystemInformation.VirtualScreen;

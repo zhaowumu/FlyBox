@@ -97,6 +97,30 @@
       <Path Stroke="{DynamicResource MutedBrush}" Data="M0 0L5 5L0 10" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,7,0"/>
      </Grid>
     </Button>
+    <Button Click="Civitai" HorizontalContentAlignment="Stretch" Padding="10,11">
+     <Grid>
+      <Border HorizontalAlignment="Left" Width="42" Height="42" Background="{DynamicResource OrangeSoftBrush}" CornerRadius="13">
+       <Path Stroke="{DynamicResource OrangeBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" Data="M2 3H18Q20 3 20 5V17Q20 19 18 19H2Q0 19 0 17V5Q0 3 2 3Z M1 15L6 10L10 14L14 9L19 15 M6 7.5A1.5 1.5 0 1 0 6 10.5A1.5 1.5 0 1 0 6 7.5"/>
+      </Border>
+      <StackPanel Margin="54,0,25,0" VerticalAlignment="Center">
+       <TextBlock Text="Civitai 画廊" FontWeight="SemiBold" FontSize="15"/>
+       <TextBlock Text="关注画师与私人图库" Style="{StaticResource Small}" Margin="0,2,0,0"/>
+      </StackPanel>
+      <Path Stroke="{DynamicResource MutedBrush}" Data="M0 0L5 5L0 10" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,7,0"/>
+     </Grid>
+    </Button>
+    <Button Click="Cutout" HorizontalContentAlignment="Stretch" Padding="10,11">
+     <Grid>
+      <Border HorizontalAlignment="Left" Width="42" Height="42" Background="{DynamicResource RoseSoftBrush}" CornerRadius="13">
+       <Path Stroke="{DynamicResource DangerBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" Data="M5 5A3 3 0 1 0 5 11A3 3 0 1 0 5 5 M5 13A3 3 0 1 0 5 19A3 3 0 1 0 5 13 M7.5 9.5L18 17 M7.5 14.5L18 7"/>
+      </Border>
+      <StackPanel Margin="54,0,25,0" VerticalAlignment="Center">
+       <TextBlock Text="智能抠图" FontWeight="SemiBold" FontSize="15"/>
+       <TextBlock Text="图片与视频本地去背景" Style="{StaticResource Small}" Margin="0,2,0,0"/>
+      </StackPanel>
+      <Path Stroke="{DynamicResource MutedBrush}" Data="M0 0L5 5L0 10" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,7,0"/>
+     </Grid>
+    </Button>
     <Button Click="Network" HorizontalContentAlignment="Stretch" Padding="10,11">
      <Grid>
       <Border HorizontalAlignment="Left" Width="42" Height="42" Background="{DynamicResource AccentSoftBrush}" CornerRadius="13">

@@ -22,6 +22,8 @@ public partial class Toolbox : Window
     }
 
     void Media(object sender, RoutedEventArgs e) => app.ShowMedia();
+    void Civitai(object sender, RoutedEventArgs e) => app.ShowCivitai();
+    void Cutout(object sender, RoutedEventArgs e) => app.ShowCutout();
     void Record(object sender, RoutedEventArgs e) => app.ShowRecorder();
     void Network(object sender, RoutedEventArgs e)
     {
