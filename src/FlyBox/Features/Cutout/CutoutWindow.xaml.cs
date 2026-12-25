@@ -28,6 +28,7 @@ public partial class CutoutWindow : Window
     string? videoOutputPath;
     bool showingOriginal;
     bool busy;
+    string modelFilterTag = "";
     CancellationTokenSource? currentOp;
 
     internal bool Busy => busy;
@@ -35,15 +36,16 @@ public partial class CutoutWindow : Window
     internal CutoutWindow(App owner)
     {
         app = owner;
-        engine = new CutoutEngine(app.Root, app.Settings.Media);
+        engine = new CutoutEngine(app.Root, app.Settings);
         gpu = CutoutEngine.DetectGpu();
         InitializeComponent();
+        int defaultIdx = engine.DetectCuda().Ready ? 0 : 1; // CUDA 就绪默认 BEN3，纯 DirectML 默认 BEN2
         ModelPicker.ItemsSource = CutoutEngine.ImageModels.Select(m => CutoutEngine.ChoiceLabel(m, gpu)).ToList();
-        ModelPicker.SelectedIndex = 0;
+        ModelPicker.SelectedIndex = defaultIdx;
         VideoModelPicker.ItemsSource = CutoutEngine.VideoModels.Select(m => CutoutEngine.ChoiceLabel(m, gpu)).ToList();
-        VideoModelPicker.SelectedIndex = 0;
+        VideoModelPicker.SelectedIndex = defaultIdx;
         SpriteModelPicker.ItemsSource = CutoutEngine.VideoModels.Select(m => CutoutEngine.ChoiceLabel(m, gpu)).ToList();
-        SpriteModelPicker.SelectedIndex = 0;
+        SpriteModelPicker.SelectedIndex = defaultIdx;
         InitSpriteStudio();
         WorkTab.IsChecked = true;
         PreviewKeyDown += (_, e) =>
@@ -121,13 +123,39 @@ public partial class CutoutWindow : Window
         VideoPage.Visibility = sender == VideoTab ? Visibility.Visible : Visibility.Collapsed;
         SpritePage.Visibility = sender == SpriteTab ? Visibility.Visible : Visibility.Collapsed;
         ModelsPage.Visibility = sender == ModelsTab ? Visibility.Visible : Visibility.Collapsed;
+        EnvPage.Visibility = sender == EnvTab ? Visibility.Visible : Visibility.Collapsed;
         Heading.Text = sender == WorkTab ? "图片抠图"
             : sender == VideoTab ? "视频抠图"
             : sender == SpriteTab ? "2D 序列帧工坊"
-            : "模型与环境";
+            : sender == ModelsTab ? "模型管理"
+            : "运行环境";
         if (sender != SpriteTab) StopSpritePlayback();
-        if (sender == ModelsTab) RefreshModelCards();
+        if (sender == ModelsTab || sender == EnvTab) RefreshModelCards();
         if (sender == SpriteTab) RefreshSpriteVisuals();
+    }
+
+    void PickModelFilter(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button b)
+        {
+            modelFilterTag = b.Tag?.ToString() ?? "";
+            RefreshModelCards();
+        }
+    }
+
+    void UpdateModelFilterButtons()
+    {
+        if (FilterTagAll == null) return;
+        var activeBg = (System.Windows.Media.Brush)FindResource("PrimaryBrush");
+        var normalBg = (System.Windows.Media.Brush)FindResource("SoftBrush");
+        var activeFg = System.Windows.Media.Brushes.White;
+        var normalFg = (System.Windows.Media.Brush)FindResource("SecondaryBrush");
+        foreach (var b in new[] { FilterTagAll, FilterTagImage, FilterTagVideo, FilterTagSprite, FilterTagHair, FilterTagReady })
+        {
+            bool on = string.Equals(b.Tag?.ToString() ?? "", modelFilterTag, StringComparison.Ordinal);
+            b.Background = on ? activeBg : normalBg;
+            b.Foreground = on ? activeFg : normalFg;
+        }
     }
 
     void WorkBgChanged(object sender, SelectionChangedEventArgs e)
@@ -201,12 +229,15 @@ public partial class CutoutWindow : Window
 
         EnvCardHost.Children.Clear();
         BuildCudaEnvCard();
+        UpdateModelFilterButtons();
 
         ModelCards.Children.Clear();
         foreach (var model in CutoutEngine.Models)
         {
             var m = model;
             bool installed = engine.IsDownloaded(m);
+            if (modelFilterTag == "__ready__" && !installed) continue;
+            if (!string.IsNullOrEmpty(modelFilterTag) && modelFilterTag != "__ready__" && !m.Tags.Contains(modelFilterTag)) continue;
 
             var card = new Border { Style = (Style)FindResource("Sheet"), Padding = new Thickness(20, 16, 20, 16), Margin = new Thickness(0, 0, 0, 12) };
             var dock = new DockPanel();
@@ -223,16 +254,12 @@ public partial class CutoutWindow : Window
                 var use = new Button { Content = "选用", Margin = new Thickness(0, 0, 8, 0), IsEnabled = !busy };
                 use.Click += (_, _) =>
                 {
-                    if (m.VideoOnly)
-                    {
-                        VideoModelPicker.SelectedIndex = Array.IndexOf(CutoutEngine.VideoModels, m);
-                        VideoTab.IsChecked = true;
-                    }
-                    else
-                    {
-                        ModelPicker.SelectedIndex = Array.IndexOf(CutoutEngine.ImageModels, m);
-                        WorkTab.IsChecked = true;
-                    }
+                    int idx = Array.IndexOf(CutoutEngine.Models, m);
+                    ModelPicker.SelectedIndex = idx;
+                    VideoModelPicker.SelectedIndex = idx;
+                    SpriteModelPicker.SelectedIndex = idx;
+                    if (m.Tags.Contains("序列帧")) SpriteTab.IsChecked = true;
+                    else WorkTab.IsChecked = true;
                 };
                 var del = new Button { Content = "删除", IsEnabled = !busy };
                 del.Click += (_, _) =>
@@ -249,18 +276,136 @@ public partial class CutoutWindow : Window
             var left = new StackPanel();
             string fit = $"{CutoutEngine.VramRequirement(m)} · {CutoutEngine.FitTag(m, gpu)}";
             var title = new TextBlock { Text = $"{m.Name}   ·   {(installed ? "已就绪" : "未下载")}", Style = (Style)FindResource("H2") };
-            var desc = new TextBlock { Text = $"{fit}   ·   {m.SizeHint}\n{m.Description}", Style = (Style)FindResource("Minor"), LineHeight = 20, Margin = new Thickness(0, 6, 0, 0) };
+
+            var tagWrap = new WrapPanel { Margin = new Thickness(0, 7, 0, 2) };
+            foreach (var tag in m.Tags)
+                tagWrap.Children.Add(MakeModelTagPill(tag));
+
+            var desc = new TextBlock { Text = $"{fit}   ·   {m.SizeHint}\n{m.Description}", Style = (Style)FindResource("Minor"), LineHeight = 20, Margin = new Thickness(0, 5, 0, 0) };
             left.Children.Add(title);
+            left.Children.Add(tagWrap);
             left.Children.Add(desc);
             dock.Children.Add(left);
 
             card.Child = dock;
             ModelCards.Children.Add(card);
         }
+
+        if (ModelCards.Children.Count == 0)
+        {
+            ModelCards.Children.Add(new TextBlock
+            {
+                Text = "当前筛选条件下没有模型。",
+                Style = (Style)FindResource("Minor"),
+                Margin = new Thickness(4, 12, 0, 0)
+            });
+        }
+    }
+
+    static Border MakeModelTagPill(string tag)
+    {
+        (System.Windows.Media.Color bg, System.Windows.Media.Color fg) = tag switch
+        {
+            "图片抠图" => (System.Windows.Media.Color.FromArgb(46, 46, 196, 146), System.Windows.Media.Color.FromRgb(94, 234, 190)),
+            "视频抠图" => (System.Windows.Media.Color.FromArgb(46, 77, 150, 255), System.Windows.Media.Color.FromRgb(138, 190, 255)),
+            "序列帧" => (System.Windows.Media.Color.FromArgb(46, 168, 118, 255), System.Windows.Media.Color.FromRgb(203, 174, 255)),
+            "精细发丝" or "半透明薄纱" or "毛发飘带" => (System.Windows.Media.Color.FromArgb(46, 255, 169, 77), System.Windows.Media.Color.FromRgb(255, 206, 128)),
+            _ => (System.Windows.Media.Color.FromArgb(36, 160, 174, 192), System.Windows.Media.Color.FromRgb(196, 206, 218))
+        };
+        return new Border
+        {
+            Background = new System.Windows.Media.SolidColorBrush(bg),
+            BorderBrush = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromArgb(70, fg.R, fg.G, fg.B)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(8, 2, 8, 2),
+            Margin = new Thickness(0, 0, 6, 4),
+            Child = new TextBlock
+            {
+                Text = tag,
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = new System.Windows.Media.SolidColorBrush(fg)
+            }
+        };
     }
 
     void BuildCudaEnvCard()
     {
+        // 1. 存储路径卡片（默认放软件根目录 Data\，不占 C 盘，支持自定义目录与指定已有 CUDA 目录）
+        var storageCard = new Border { Style = (Style)FindResource("Sheet"), Padding = new Thickness(20, 14, 20, 14), Margin = new Thickness(0, 0, 0, 12) };
+        var sDock = new DockPanel();
+        var sActions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(14, 0, 0, 0) };
+
+        var pickRootBtn = new Button { Content = "更换目录", Margin = new Thickness(0, 0, 8, 0), IsEnabled = !busy };
+        pickRootBtn.Click += (_, _) =>
+        {
+            using var dlg = new Forms.FolderBrowserDialog
+            {
+                Description = "选择模型与 CUDA 运行库存目录（推荐放在 D 盘或软件根目录）",
+                UseDescriptionForTitle = true,
+                InitialDirectory = Directory.Exists(engine.StorageRoot) ? engine.StorageRoot : AppContext.BaseDirectory
+            };
+            if (dlg.ShowDialog() != Forms.DialogResult.OK || string.IsNullOrWhiteSpace(dlg.SelectedPath)) return;
+            app.Settings.CutoutRoot = dlg.SelectedPath;
+            app.Save();
+            Status.Text = $"已更改模型与 CUDA 存储目录为：{dlg.SelectedPath}（新下载将直接存入此目录）。";
+            RefreshModelCards();
+        };
+        var pickExtCudaBtn = new Button { Content = string.IsNullOrEmpty(engine.ExternalCudaDir) ? "复用已有 CUDA 目录" : "清除外部 CUDA", IsEnabled = !busy };
+        pickExtCudaBtn.Click += (_, _) =>
+        {
+            if (!string.IsNullOrEmpty(engine.ExternalCudaDir))
+            {
+                app.Settings.ExternalCudaDir = null;
+                app.Save();
+                Status.Text = "已清除手动指定的外部 CUDA 目录。";
+                RefreshModelCards();
+                return;
+            }
+            using var dlg = new Forms.FolderBrowserDialog
+            {
+                Description = "选择电脑里已有的 CUDA / cuDNN / PyTorch DLL 目录（可跳过重复下载）",
+                UseDescriptionForTitle = true
+            };
+            if (dlg.ShowDialog() != Forms.DialogResult.OK || string.IsNullOrWhiteSpace(dlg.SelectedPath)) return;
+            app.Settings.ExternalCudaDir = dlg.SelectedPath;
+            app.Save();
+            Status.Text = $"已添加外部 CUDA 扫描目录：{dlg.SelectedPath}。";
+            RefreshModelCards();
+        };
+        sActions.Children.Add(pickRootBtn);
+        sActions.Children.Add(pickExtCudaBtn);
+        DockPanel.SetDock(sActions, Dock.Right);
+        sDock.Children.Add(sActions);
+
+        string freeHint = "";
+        try
+        {
+            string? driveRoot = Path.GetPathRoot(Path.GetFullPath(engine.StorageRoot));
+            if (!string.IsNullOrEmpty(driveRoot))
+            {
+                var di = new DriveInfo(driveRoot);
+                freeHint = $"（{driveRoot.TrimEnd('\\')} 剩余 {di.AvailableFreeSpace / (1024.0 * 1024 * 1024):0.1} GB）";
+            }
+        }
+        catch { }
+        var sLeft = new StackPanel();
+        sLeft.Children.Add(new TextBlock { Text = $"模型与运行库存储目录   ·   不占 C 盘", Style = (Style)FindResource("H2") });
+        string extLine = string.IsNullOrEmpty(engine.ExternalCudaDir) ? "" : $"\n外部复用 CUDA 目录：{engine.ExternalCudaDir}";
+        sLeft.Children.Add(new TextBlock
+        {
+            Text = $"当前目录：{engine.StorageRoot} {freeHint}{extLine}\n默认直接存放在软件根目录下的 Data 文件夹中，绿色版升级时不会删除。",
+            Style = (Style)FindResource("Minor"),
+            LineHeight = 20,
+            Margin = new Thickness(0, 6, 0, 0),
+            TextWrapping = TextWrapping.Wrap
+        });
+        sDock.Children.Add(sLeft);
+        storageCard.Child = sDock;
+        EnvCardHost.Children.Add(storageCard);
+
+        // 2. CUDA 加速环境卡片
         var cuda = engine.DetectCuda();
         var card = new Border { Style = (Style)FindResource("Sheet"), Padding = new Thickness(20, 16, 20, 16), Margin = new Thickness(0, 0, 0, 14) };
         var dock = new DockPanel();
@@ -324,6 +469,24 @@ public partial class CutoutWindow : Window
 
         card.Child = dock;
         EnvCardHost.Children.Add(card);
+
+        // 3. 显卡与 FFmpeg 依赖状态卡片
+        string? ff = FFmpegLocator.Find();
+        var hwCard = new Border { Style = (Style)FindResource("Sheet"), Padding = new Thickness(20, 14, 20, 14), Margin = new Thickness(0, 0, 0, 12) };
+        var hwStack = new StackPanel();
+        hwStack.Children.Add(new TextBlock { Text = $"硬件与编解码组件   ·   {(ff != null ? "全部就绪" : "缺少 FFmpeg")}", Style = (Style)FindResource("H2") });
+        string gpuDesc = gpu.HasGpu ? $"{gpu.Name}（{gpu.VramGb:0.#} GB 显存）" : "未检测到独立显卡（将使用 CPU）";
+        string ffDesc = ff != null ? $"FFmpeg 已就绪：{ff}" : "FFmpeg 未安装（视频抠图与序列帧工坊需要 FFmpeg，可在偏好设置一键安装）";
+        hwStack.Children.Add(new TextBlock
+        {
+            Text = $"显卡：{gpuDesc}\n{ffDesc}\n当前已加载会话：{engine.LoadedSummary}",
+            Style = (Style)FindResource("Minor"),
+            LineHeight = 20,
+            Margin = new Thickness(0, 6, 0, 0),
+            TextWrapping = TextWrapping.Wrap
+        });
+        hwCard.Child = hwStack;
+        EnvCardHost.Children.Add(hwCard);
     }
 
     async void InstallCuda(object sender, RoutedEventArgs e)
@@ -743,7 +906,7 @@ public partial class CutoutWindow : Window
     {
         try
         {
-            var dir = Path.Combine(app.Root, "Models");
+            var dir = engine.ModelsDir;
             Directory.CreateDirectory(dir);
             Process.Start(new ProcessStartInfo(dir) { UseShellExecute = true });
         }

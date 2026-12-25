@@ -17,4 +17,6 @@ internal sealed class Preferences
     public string NetworkKey { get; set; } = "";
     public bool AutoSave { get; set; }
     public Point? Location { get; set; }
+    public string? CutoutRoot { get; set; }
+    public string? ExternalCudaDir { get; set; }
 }

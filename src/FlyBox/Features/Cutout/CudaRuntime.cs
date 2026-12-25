@@ -56,13 +56,13 @@ internal static class CudaRuntime
 
     public static bool IsOrtInitialized { get { lock (ResolverLock) return ortInitialized; } }
     public static bool IsUsingCuda { get { lock (ResolverLock) return ortUsingCuda; } }
-    public static bool NeedsRestartForCuda(string root, GpuInfo gpu)
+    public static bool NeedsRestartForCuda(string storageRoot, GpuInfo gpu, string? extraExternalDir = null)
     {
         lock (ResolverLock)
-            return ortInitialized && !ortUsingCuda && Detect(root, gpu).Ready;
+            return ortInitialized && !ortUsingCuda && Detect(storageRoot, gpu, extraExternalDir).Ready;
     }
 
-    public static string GetInstallDir(string root) => Path.Combine(root, "Engines", "cuda");
+    public static string GetInstallDir(string storageRoot) => Path.Combine(storageRoot, "cuda");
 
     public static bool IsNvidia(GpuInfo gpu) =>
         gpu.HasGpu && (gpu.Name.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase)
@@ -72,15 +72,16 @@ internal static class CudaRuntime
             || gpu.Name.Contains("Quadro", StringComparison.OrdinalIgnoreCase)
             || gpu.Name.Contains("Tesla", StringComparison.OrdinalIgnoreCase));
 
-    public static CudaEnvStatus Detect(string root, GpuInfo gpu)
+    public static CudaEnvStatus Detect(string storageRoot, GpuInfo gpu, string? extraExternalDir = null)
     {
         bool nvidia = IsNvidia(gpu);
-        string dir = GetInstallDir(root);
-        var extDirs = FindExternalCudaDirs();
+        string dir = GetInstallDir(storageRoot);
+        var extDirs = FindExternalCudaDirs(storageRoot, extraExternalDir);
         var searchDirs = new List<string> { dir };
         searchDirs.AddRange(extDirs);
 
-        bool hasOrt = OrtCudaDlls.All(dll => File.Exists(Path.Combine(dir, dll)));
+        string? ortDir = searchDirs.FirstOrDefault(d => OrtCudaDlls.All(dll => File.Exists(Path.Combine(d, dll))));
+        bool hasOrt = ortDir != null;
         bool hasCuda12 = Cuda12Requirements.All(req => HasDllIn(searchDirs, req.Dll));
         bool hasCudnn9 = HasDllIn(searchDirs, "cudnn64_9.dll");
 
@@ -89,16 +90,16 @@ internal static class CudaRuntime
         if (!hasCuda12) missing.Add("CUDA 12 运行库");
         if (!hasCudnn9) missing.Add("cuDNN 9");
 
-        return new(nvidia, hasOrt, hasCuda12, hasCudnn9, dir, extDirs.ToArray(), missing.ToArray());
+        return new(nvidia, hasOrt, hasCuda12, hasCudnn9, ortDir ?? dir, extDirs.ToArray(), missing.ToArray());
     }
 
-    public static bool EnsureNativeResolver(string root, GpuInfo gpu)
+    public static bool EnsureNativeResolver(string storageRoot, GpuInfo gpu, string? extraExternalDir = null)
     {
         lock (ResolverLock)
         {
             if (ortInitialized) return ortUsingCuda;
 
-            var status = Detect(root, gpu);
+            var status = Detect(storageRoot, gpu, extraExternalDir);
             if (status.Ready)
             {
                 var pathDirs = new List<string> { status.InstallDir };
@@ -154,7 +155,7 @@ internal static class CudaRuntime
             Environment.SetEnvironmentVariable("PATH", string.Join(";", toAdd) + ";" + current);
     }
 
-    static List<string> FindExternalCudaDirs()
+    static List<string> FindExternalCudaDirs(string storageRoot, string? extraExternalDir)
     {
         var dirs = new List<string>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -165,6 +166,19 @@ internal static class CudaRuntime
             if (Directory.Exists(norm) && seen.Add(norm)) dirs.Add(norm);
         }
 
+        // 1. 用户手动指定的外部 CUDA / cuDNN 目录（优先复用）
+        if (!string.IsNullOrWhiteSpace(extraExternalDir))
+        {
+            AddIfExists(extraExternalDir);
+            AddIfExists(Path.Combine(extraExternalDir, "bin"));
+        }
+
+        // 2. 兼容旧版目录（存储目录\Engines\cuda 及软件目录\Data\cuda）
+        AddIfExists(Path.Combine(storageRoot, "Engines", "cuda"));
+        AddIfExists(Path.Combine(AppContext.BaseDirectory, "Data", "cuda"));
+        AddIfExists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FlyBox", "Engines", "cuda"));
+
+        // 3. 系统 CUDA_PATH 与 NVIDIA 官方安装目录
         string? cudaPath = Environment.GetEnvironmentVariable("CUDA_PATH");
         if (!string.IsNullOrWhiteSpace(cudaPath))
         {
@@ -209,30 +223,34 @@ internal static class CudaRuntime
     static bool HasDllIn(IEnumerable<string> dirs, string dll) =>
         dirs.Any(d => File.Exists(Path.Combine(d, dll)));
 
-    public static void Uninstall(string root)
+    public static void Uninstall(string storageRoot)
     {
         lock (ResolverLock)
         {
             if (ortUsingCuda)
                 throw new InvalidOperationException("当前进程正在使用 CUDA 运行库，请先退出 FlyBox 或重开后再删除，或直接打开目录手动删除。");
         }
-        string dir = GetInstallDir(root);
+        string dir = GetInstallDir(storageRoot);
         if (Directory.Exists(dir))
             Directory.Delete(dir, true);
+        string legacy = Path.Combine(storageRoot, "Engines", "cuda");
+        if (Directory.Exists(legacy))
+            Directory.Delete(legacy, true);
     }
 
     public static async Task InstallAsync(
-        string root,
+        string storageRoot,
         GpuInfo gpu,
         MediaOptions network,
         IProgress<(double Percent, string Text)>? progress,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? extraExternalDir = null)
     {
-        var status = Detect(root, gpu);
+        var status = Detect(storageRoot, gpu, extraExternalDir);
         if (!status.IsNvidiaGpu)
             throw new InvalidOperationException("未检测到 NVIDIA 显卡，无法安装 CUDA 加速环境。");
 
-        string destDir = status.InstallDir;
+        string destDir = GetInstallDir(storageRoot);
         Directory.CreateDirectory(destDir);
         var searchDirs = new List<string> { destDir };
         searchDirs.AddRange(status.ExternalBinDirs);
@@ -324,7 +342,7 @@ internal static class CudaRuntime
                 try { File.Delete(archivePath); } catch { }
             }
 
-            var finalStatus = Detect(root, gpu);
+            var finalStatus = Detect(storageRoot, gpu, extraExternalDir);
             if (!finalStatus.Ready)
                 throw new InvalidOperationException("安装后仍缺少必要文件：" + string.Join("、", finalStatus.MissingItems));
 

@@ -236,8 +236,7 @@ internal static class SpriteSheetEngine
 
         if (!skipCutout)
         {
-            bool isRvm = model.Id == "rvm-mobilenetv3";
-            engine.GetSession(model, msg => progress?.Report((0, msg)), allowCpuFallback: isRvm || engine.ForceCpu);
+            engine.GetSession(model, msg => progress?.Report((0, msg)), allowCpuFallback: engine.ForceCpu);
         }
 
         var decInfo = new ProcessStartInfo(ffmpeg)

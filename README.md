@@ -100,6 +100,29 @@ Windows 桌面工具箱。启动 FlyBox.exe 后只显示桌宠和托盘图标。
 
 偏好在 %LOCALAPPDATA%\FlyBox\preferences.json，事件在同目录的 network-events.json。事件只保存时间、级别与简要标题，不保存域名、应用连接明细或订阅。
 
+## 抠图与序列帧工坊
+
+从工具箱打开“智能抠图”，提供纯本地离线的图片抠图、视频抠图、2D 游戏序列帧工坊、模型管理与运行环境管理。
+
+- **图片抠图**：支持拖入、选图或 `Ctrl+V` 粘贴截图，支持棋盘格 / 纯黑 / 纯白 / 绿幕预览底色、原图对比、复制透明 PNG 与另存为 PNG。
+- **视频抠图**：支持导入 MP4 / WebM / MOV / MKV / GIF，导出透明 WebM（VP9+Alpha）、绿幕 MP4、透明 WebP 动图或透明 GIF，并可一键“送入序列帧工坊”。
+- **2D 序列帧工坊（三步向导流）**：
+  - **① 选片段与区域**：原视频即时播放预览，支持鼠标拖选人物区域（ROI）与“自动框选”，支持可拖拽双把手区间轨道、首尾叠影对照与“找循环点”。
+  - **② 抠图精修与删帧**：抠图后自动进入左右滑动对比，支持单帧勾选剔除、隔帧抽半与“往返回收”，提供保持相对位移（长武器/跳跃/非人形）与脚底居中两种对齐方式、脚底落点标定（`footX, footY`）、边缘绿幕溢色抑制（不伤内部绿色）及边缘收缩去边（`0~3px`）。
+  - **③ 拼图预览与导出**：实时预览整张雪碧图网格与循环动画小窗，支持非正方形自动紧裁（`≤768px` / `≤512px` / 原尺寸或宽幅预设）与 `4096×4096` 纹理安全检测，可一键导出 DollGame 图集 + `combat-actions.json`（含初始 `rig` 并自动合并多动作）、Phaser 3 Atlas、PNG 序列帧及 Phaser 加载代码。
+- **模型管理**：精选 5 款高精度开源 ONNX 模型按需下载，支持按功能标签（`图片抠图`、`视频抠图`、`序列帧`、`精细发丝`、`已就绪`）筛选：
+  - **BEN3 · DINOv3 旗舰**（约 414 MB）：适合动漫/2D 游戏角色、复杂前景与序列帧，建议启用 NVIDIA CUDA。
+  - **BEN2 · 高精发丝**（约 213 MB）：体积小速度快，CUDA 与 DirectML 均原生流畅，适合视频批量抠图。
+  - **RMBG-2.0 · 商业级通用**（约 977 MB）：主体前景分离稳健，适合真人照片、2.5D 立绘与商品。
+  - **BiRefNet Matting · 发丝薄纱**（约 897 MB）：连续 Alpha Matting 专精，适合细发丝、薄纱蕾丝与半透明飘带。
+  - **BiRefNet Massive · 全能顶配**（约 928 MB）：海量数据集顶配版，适合非人形怪物、长武器与复杂背景。
+- **运行环境与不占 C 盘存储**：便携绿色版默认将模型与 CUDA 运行库存放在软件根目录下的 `Data` 文件夹（升级时不删除），也可在“运行环境”页自定义目录或指定复用电脑中已有的 CUDA/cuDNN 目录。NVIDIA 显卡支持一键下载精简 CUDA 12 + cuDNN 9 + ONNX CUDA 运行库；无 CUDA 时自动走 Windows DirectML；关窗 60 秒自动卸载释放显存。
+
+## Civitai 画廊与桌宠角色互动卡
+
+- **Civitai.red 画廊**：支持拉取并缓存关注列表、API Key 验活，在图库目录维护单文件 SQLite 数据库（`flybox.db`），支持画师极速追更与全量补齐并发下载。
+- **桌宠角色互动卡**：右键桌宠弹出悬浮互动卡，支持本地图库随机逛、移入回收站并标记忽略、星级评分与标签管理、创建虚拟角色档案与切换桌宠形象。
+
 ## 工程结构
 
 用 .NET 10 SDK 打开 [FlyBox.slnx](FlyBox.slnx)。解决方案包含 Windows 桌面应用、独立解析器类库和离线测试程序。桌面应用和测试程序都引用解析器库，解析器库不依赖 WPF。
@@ -111,6 +134,8 @@ Windows 桌面工具箱。启动 FlyBox.exe 后只显示桌宠和托盘图标。
 | [Features/Network](src/FlyBox/Features/Network/) | 网络管理窗口、数据来源 `Providers`、流量统计 `Traffic` 和网站诊断 `Diagnostics` |
 | [Features/Screenshot](src/FlyBox/Features/Screenshot/) · [Features/Recording](src/FlyBox/Features/Recording/) | 截图、录屏和即时回放 |
 | [Features/Media](src/FlyBox/Features/Media/) | 下载窗口、剪贴板提示、网络请求、引擎管理、队列和导出 |
+| [Features/Cutout](src/FlyBox/Features/Cutout/) | 抠图与 2D 序列帧工坊、ONNX/CUDA/DirectML 推理引擎、雪碧图拼合与运行环境管理 |
+| [Features/Civitai](src/FlyBox/Features/Civitai/) · [Features/Companion](src/FlyBox/Features/Companion/) | Civitai 画廊与 SQLite 图库同步、桌宠右键角色互动卡 |
 | [src/Parsers](src/Parsers/) | 按平台分目录维护链接规则、分享页和媒体信息解析，详见[维护说明](src/Parsers/README.md) |
 | [Platform/Windows](src/FlyBox/Platform/Windows/) · [Assets](src/FlyBox/Assets/) | Windows 窗口操作、FFmpeg 定位、图标和应用清单 |
 | [Updates](src/FlyBox/Updates/) | 检查版本、验签、安装及回退 |

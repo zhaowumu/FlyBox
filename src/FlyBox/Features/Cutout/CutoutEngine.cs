@@ -37,60 +37,89 @@ internal sealed record CutoutModelSpec(
     bool ApplySigmoid,
     int MinVramGb,
     int RecommendedVramGb,
-    bool VideoOnly = false);
+    string[] Tags,
+    int InputSize = 1024);
 
-internal sealed class CutoutEngine(string root, MediaOptions network) : IDisposable
+internal sealed class CutoutEngine(string appDataRoot, Preferences prefs) : IDisposable
 {
+    public static string ResolveDefaultStorageRoot(string appDataRoot)
+    {
+        try
+        {
+            string exeDir = Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
+            string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            string pf86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+            string win = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+            bool inSystemDir = (!string.IsNullOrEmpty(pf) && exeDir.StartsWith(pf, StringComparison.OrdinalIgnoreCase))
+                || (!string.IsNullOrEmpty(pf86) && exeDir.StartsWith(pf86, StringComparison.OrdinalIgnoreCase))
+                || (!string.IsNullOrEmpty(win) && exeDir.StartsWith(win, StringComparison.OrdinalIgnoreCase));
+
+            // 便携版/非系统目录默认将模型与 CUDA 运行库存放在软件根目录下的 Data 文件夹，不占 C 盘
+            if (!inSystemDir && Directory.Exists(exeDir))
+            {
+                string probe = Path.Combine(exeDir, "Data");
+                Directory.CreateDirectory(probe);
+                return probe;
+            }
+        }
+        catch { }
+        return appDataRoot;
+    }
+
+    public string StorageRoot => string.IsNullOrWhiteSpace(prefs.CutoutRoot)
+        ? ResolveDefaultStorageRoot(appDataRoot)
+        : prefs.CutoutRoot.Trim();
+
+    public string ModelsDir => Path.Combine(StorageRoot, "Models");
+    public string? ExternalCudaDir => string.IsNullOrWhiteSpace(prefs.ExternalCudaDir) ? null : prefs.ExternalCudaDir.Trim();
+    MediaOptions network => prefs.Media;
     public static readonly CutoutModelSpec[] Models =
     [
-        new(
-            "isnet-anime",
-            "ISNet Anime · 二次元专精",
-            "isnet-anime.onnx",
-            "https://github.com/danielgatis/rembg/releases/download/v0.0.0/isnet-anime.onnx",
-            "约 176 MB",
-            "专为动漫/AI 插画训练，图片与二次元短视频边缘最干净。",
-            [0.5f, 0.5f, 0.5f], [1f, 1f, 1f], false, 4, 4),
-        new(
-            "rmbg-1.4",
-            "RMBG-1.4 · 通用全能",
-            "rmbg-1.4.onnx",
-            "https://huggingface.co/briaai/RMBG-1.4/resolve/main/onnx/model.onnx",
-            "约 176 MB",
-            "擅长真人照片、2.5D 写实图、商品与日常截图物体，综合表现稳健。",
-            [0.5f, 0.5f, 0.5f], [1f, 1f, 1f], false, 4, 4),
-        new(
-            "ben2",
-            "BEN2 · 高精发丝",
-            "ben2-base.onnx",
-            "https://huggingface.co/PramaLLC/BEN2/resolve/main/BEN2_Base.onnx",
-            "约 213 MB",
-            "PramaLLC 官方 ONNX，发丝与半透明边缘精度高，体积小，图片与视频均适用。",
-            [0.485f, 0.456f, 0.406f], [0.229f, 0.224f, 0.225f], false, 6, 6),
         new(
             "ben3",
             "BEN3 · DINOv3 旗舰",
             "ben3.onnx",
             "https://huggingface.co/Crealika/BEN3-ONNX/resolve/main/ben3.onnx",
             "约 414 MB",
-            "基于 Meta DINOv3 与多假设分割的新一代开源旗舰，复杂前景与细节表现极强。",
-            [0.485f, 0.456f, 0.406f], [0.229f, 0.224f, 0.225f], false, 8, 8),
+            "基于 Meta DINOv3 与多假设分割架构的新一代旗舰模型。特点：对动漫与 2D 游戏角色、复杂服装层次、武器及暗部细节识别极准，不易断手断武器；需启用 NVIDIA CUDA 显卡加速，最适合作为图片精抠与 2D 动作序列帧的主力首选。",
+            [0.485f, 0.456f, 0.406f], [0.229f, 0.224f, 0.225f], false, 8, 8,
+            ["图片抠图", "视频抠图", "序列帧", "2D角色", "复杂前景"]),
         new(
-            "birefnet",
-            "BiRefNet · 细节天花板",
-            "birefnet-general.onnx",
-            "https://github.com/danielgatis/rembg/releases/download/v0.0.0/BiRefNet-general-epoch_244.onnx",
-            "约 970 MB",
-            "高精度 SOTA 模型，擅长复杂背景、蕾丝薄纱与极细发丝，体积较大。",
-            [0.485f, 0.456f, 0.406f], [0.229f, 0.224f, 0.225f], true, 8, 12),
+            "ben2",
+            "BEN2 · 高精发丝",
+            "ben2-base.onnx",
+            "https://huggingface.co/PramaLLC/BEN2/resolve/main/BEN2_Base.onnx",
+            "约 213 MB",
+            "PramaLLC 开源轻量高精模型（仅 213 MB）。特点：发丝与柔和边缘自然、显存占用低、推理速度最快，且同时原生支持 CUDA 与 DirectML（免装 CUDA 也能显卡直跑）；非常适合长视频批量逐帧抠图、快速预览与 6G 显存显卡使用。",
+            [0.485f, 0.456f, 0.406f], [0.229f, 0.224f, 0.225f], false, 6, 6,
+            ["图片抠图", "视频抠图", "序列帧", "高速批量", "精细发丝"]),
         new(
-            "rvm-mobilenetv3",
-            "RVM · 轻量高速",
-            "rvm_mobilenetv3_fp32.onnx",
-            "https://github.com/PeterL1n/RobustVideoMatting/releases/download/v1.0.0/rvm_mobilenetv3_fp32.onnx",
-            "约 15 MB",
-            "超轻量 15MB 移动端模型，仅适合简单背景真人近景，复杂场景/二次元请用上方高精度模型。",
-            [0f, 0f, 0f], [1f, 1f, 1f], false, 2, 4, VideoOnly: true)
+            "rmbg-2.0",
+            "RMBG-2.0 · 商业级通用",
+            "bria-rmbg-2.0.onnx",
+            "https://github.com/danielgatis/rembg/releases/download/v0.0.0/bria-rmbg-2.0.onnx",
+            "约 977 MB",
+            "Bria AI 基于 BiRefNet 架构重训的新一代通用模型。特点：主体与背景分离极为稳健、抗杂乱环境干扰强，轮廓边缘利落少毛刺；特别适合真人照片、2.5D 写实立绘、商品静物与日常复杂场景（注意其默认权重仅限非商用）。",
+            [0.485f, 0.456f, 0.406f], [0.229f, 0.224f, 0.225f], false, 8, 10,
+            ["图片抠图", "视频抠图", "真人写实", "立绘商品"]),
+        new(
+            "birefnet-matting",
+            "BiRefNet Matting · 发丝薄纱",
+            "birefnet-matting.onnx",
+            "https://huggingface.co/emrikol/birefnet-matting-onnx/resolve/main/birefnet-matting.onnx",
+            "约 897 MB",
+            "MIT 开源连续 Alpha Matting 专精版本。特点：专为精细半透明过渡训练，能完整保留单根发丝、薄纱蕾丝、动物毛发、半透明飘带与轻光效边缘；推理稍慢、吃显存较多，最适合高清静图精修与半透明角色立绘。",
+            [0.485f, 0.456f, 0.406f], [0.229f, 0.224f, 0.225f], true, 8, 10,
+            ["图片抠图", "精细发丝", "半透明薄纱", "毛发飘带"]),
+        new(
+            "birefnet-massive",
+            "BiRefNet Massive · 全能顶配",
+            "birefnet-massive.onnx",
+            "https://github.com/danielgatis/rembg/releases/download/v0.0.0/BiRefNet-massive-TR_DIS5K_TR_TEs-epoch_420.onnx",
+            "约 928 MB",
+            "MIT 开源在海量多源数据集（DIS5K + TR + TEs）上训练 420 轮的顶配版本。特点：泛化能力最强，面对非人形怪物、四足灵宠、超长武器/巨翼及前景与背景同色的高难度素材仍能完整抠出，适合疑难场景兜底精抠。",
+            [0.485f, 0.456f, 0.406f], [0.229f, 0.224f, 0.225f], true, 8, 10,
+            ["图片抠图", "视频抠图", "序列帧", "异形武器", "复杂背景"])
     ];
 
     public static GpuInfo DetectGpu()
@@ -146,10 +175,9 @@ internal sealed class CutoutEngine(string root, MediaOptions network) : IDisposa
     public static string ChoiceLabel(CutoutModelSpec model, GpuInfo gpu)
         => $"{model.Name}（{VramRequirement(model)} · {FitTag(model, gpu)}）";
 
-    public static CutoutModelSpec[] ImageModels => Models.Where(m => !m.VideoOnly).ToArray();
-    public static CutoutModelSpec[] VideoModels => [Models[0], Models[2], Models[3], Models[1], Models[5]];
+    public static CutoutModelSpec[] ImageModels => Models;
+    public static CutoutModelSpec[] VideoModels => Models;
 
-    readonly string modelsDir = Path.Combine(root, "Models");
     readonly GpuInfo gpu = DetectGpu();
     readonly object sessionLock = new();
     readonly HashSet<string> cpuOnlyModels = new(StringComparer.OrdinalIgnoreCase);
@@ -158,11 +186,11 @@ internal sealed class CutoutEngine(string root, MediaOptions network) : IDisposa
     string? cachedModelId;
     string cachedProvider = "CPU";
 
-    public CudaEnvStatus DetectCuda() => CudaRuntime.Detect(root, gpu);
-    public bool NeedsRestartForCuda => CudaRuntime.NeedsRestartForCuda(root, gpu);
+    public CudaEnvStatus DetectCuda() => CudaRuntime.Detect(StorageRoot, gpu, ExternalCudaDir);
+    public bool NeedsRestartForCuda => CudaRuntime.NeedsRestartForCuda(StorageRoot, gpu, ExternalCudaDir);
     public Task InstallCudaAsync(IProgress<(double Percent, string Text)>? progress, CancellationToken ct) =>
-        CudaRuntime.InstallAsync(root, gpu, network, progress, ct);
-    public void UninstallCuda() => CudaRuntime.Uninstall(root);
+        CudaRuntime.InstallAsync(StorageRoot, gpu, network, progress, ct, ExternalCudaDir);
+    public void UninstallCuda() => CudaRuntime.Uninstall(StorageRoot);
 
     public bool HasLoadedSession
     {
@@ -231,12 +259,20 @@ internal sealed class CutoutEngine(string root, MediaOptions network) : IDisposa
         }
     }
 
-    public string ModelPath(CutoutModelSpec model) => Path.Combine(modelsDir, model.FileName);
+    public string ModelPath(CutoutModelSpec model)
+    {
+        string primary = Path.Combine(ModelsDir, model.FileName);
+        if (File.Exists(primary)) return primary;
+        // 兼容迁移前遗留在 %LOCALAPPDATA%\FlyBox\Models 中的旧模型文件
+        string legacy = Path.Combine(appDataRoot, "Models", model.FileName);
+        if (!string.Equals(primary, legacy, StringComparison.OrdinalIgnoreCase) && File.Exists(legacy))
+            return legacy;
+        return primary;
+    }
     public bool IsDownloaded(CutoutModelSpec model)
     {
         var path = ModelPath(model);
-        long minBytes = model.VideoOnly ? 5 * 1024 * 1024 : 10 * 1024 * 1024;
-        return File.Exists(path) && new FileInfo(path).Length > minBytes;
+        return File.Exists(path) && new FileInfo(path).Length > 10 * 1024 * 1024;
     }
 
     public void DeleteModel(CutoutModelSpec model)
@@ -288,8 +324,8 @@ internal sealed class CutoutEngine(string root, MediaOptions network) : IDisposa
 
     public async Task DownloadModelAsync(CutoutModelSpec model, IProgress<(double Percent, string Text)>? progress, CancellationToken ct)
     {
-        Directory.CreateDirectory(modelsDir);
-        string dest = ModelPath(model);
+        Directory.CreateDirectory(ModelsDir);
+        string dest = Path.Combine(ModelsDir, model.FileName);
         string tmp = dest + "." + Guid.NewGuid().ToString("N")[..8] + ".tmp";
         using var client = CreateHttp(new Uri(model.Url));
         try
@@ -319,8 +355,7 @@ internal sealed class CutoutEngine(string root, MediaOptions network) : IDisposa
                     progress?.Report((pct, text));
                 }
             }
-            long minBytes = model.VideoOnly ? 5 * 1024 * 1024 : 10 * 1024 * 1024;
-            if (new FileInfo(tmp).Length < minBytes)
+            if (new FileInfo(tmp).Length < 10 * 1024 * 1024)
                 throw new InvalidOperationException("下载的模型文件不完整，请检查网络或代理后重试。");
             File.Move(tmp, dest, true);
             progress?.Report((100, $"{model.Name} 已下载就绪。"));
@@ -367,7 +402,7 @@ internal sealed class CutoutEngine(string root, MediaOptions network) : IDisposa
             if (!File.Exists(path))
                 throw new FileNotFoundException("模型尚未下载，请先点击下载模型。", path);
 
-            bool useCuda = CudaRuntime.EnsureNativeResolver(root, gpu);
+            bool useCuda = CudaRuntime.EnsureNativeResolver(StorageRoot, gpu, ExternalCudaDir);
             string gpuLabel = useCuda ? "CUDA" : "DirectML";
 
             onStatus?.Invoke(forceCpu
@@ -413,10 +448,10 @@ internal sealed class CutoutEngine(string root, MediaOptions network) : IDisposa
                 if (!forceCpu && !allowCpuFallback)
                 {
                     string hint = useCuda
-                        ? $"{model.Name} CUDA 显卡加载失败（显存不足或驱动异常），已停止以避免 CPU 慢速硬跑。请降低分辨率上限、换用 BEN2 / ISNet Anime，或勾选左下角「仅使用 CPU」。"
+                        ? $"{model.Name} CUDA 显卡加载失败（显存不足或驱动异常），已停止以避免 CPU 慢速硬跑。请降低分辨率上限、换用 BEN2，或勾选左下角「仅使用 CPU」。"
                         : CudaRuntime.IsNvidia(gpu)
-                            ? $"{model.Name} 暂不兼容 DirectML 显卡加速。请点击左侧「安装 CUDA 环境」（或进入「模型管理」）启用 NVIDIA CUDA 加速，或换用 BEN2 / ISNet Anime。"
-                            : $"{model.Name} 暂不兼容 DirectML 显卡加速，已停止以避免 CPU 慢速硬跑。请换用 BEN2 / ISNet Anime / RMBG-1.4，或勾选左下角「仅使用 CPU」强制运行。";
+                            ? $"{model.Name} 暂不兼容 DirectML 显卡加速。请点击左侧「安装 CUDA 环境」（或进入「模型与环境」）启用 NVIDIA CUDA 加速，或换用 BEN2。"
+                            : $"{model.Name} 暂不兼容 DirectML 显卡加速，已停止以避免 CPU 慢速硬跑。请换用 BEN2 / RMBG-2.0，或勾选左下角「仅使用 CPU」强制运行。";
                     throw new InvalidOperationException(hint);
                 }
 
@@ -447,7 +482,7 @@ internal sealed class CutoutEngine(string root, MediaOptions network) : IDisposa
         ct.ThrowIfCancellationRequested();
         onStatus?.Invoke($"正在使用 {model.Name} 抠图（{provider}）…");
 
-        const int inputSize = 1024;
+        int inputSize = model.InputSize;
         var inputMeta = session.InputMetadata.First();
         var inputName = inputMeta.Key;
         var inputValue = CreateInputValue(source, inputName, inputMeta.Value.ElementType, inputSize, model.Mean, model.Std);
@@ -461,7 +496,7 @@ internal sealed class CutoutEngine(string root, MediaOptions network) : IDisposa
         catch (OnnxRuntimeException) when (provider != "CPU")
         {
             if (!allowCpuFallback)
-                throw new InvalidOperationException("显卡显存不足或 DirectML 算子不兼容，已停止以避免 CPU 满载。请降低分辨率上限或换用 BEN2 / ISNet Anime / RMBG-1.4。");
+                throw new InvalidOperationException("显卡显存不足或后端算子不兼容，已停止以避免 CPU 满载。请降低分辨率上限或换用 BEN2。");
             (session, provider) = ForceCpuSession(model);
             inputMeta = session.InputMetadata.First();
             inputName = inputMeta.Key;

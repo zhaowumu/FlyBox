@@ -94,11 +94,10 @@ internal static class VideoCutoutEngine
         outH = Math.Max(16, outH & ~1);
 
         int estFrames = probe.DurationSeconds > 0 ? Math.Max(1, (int)Math.Ceiling(probe.DurationSeconds * fps)) : 0;
-        bool isRvm = model.Id == "rvm-mobilenetv3";
-        var (session, provider) = engine.GetSession(
+        var (_, provider) = engine.GetSession(
             model,
             msg => progress?.Report((0, msg)),
-            allowCpuFallback: isRvm || engine.ForceCpu);
+            allowCpuFallback: engine.ForceCpu);
 
         // 1. 启动解码 FFmpeg (raw rgb24 -> stdout)
         var decInfo = new ProcessStartInfo(ffmpeg)
@@ -211,16 +210,6 @@ internal static class VideoCutoutEngine
         bool hasPrev = false;
         byte[] outFrame = new byte[greenScreen ? inBytesLen : outW * outH * 4];
 
-        // RVM recurrent states
-        DenseTensor<float> r1 = new([1, 1, 1, 1]);
-        DenseTensor<float> r2 = new([1, 1, 1, 1]);
-        DenseTensor<float> r3 = new([1, 1, 1, 1]);
-        DenseTensor<float> r4 = new([1, 1, 1, 1]);
-        float ratioVal = Math.Clamp(512f / Math.Max(outW, outH), 0.1f, 1.0f);
-        var ratioTensor = new DenseTensor<float>([1]);
-        ratioTensor[0] = ratioVal;
-        var srcTensor = isRvm ? new DenseTensor<float>([1, 3, outH, outW]) : null;
-
         var watch = Stopwatch.StartNew();
         int frames = 0;
         long lastReport = 0;
@@ -233,47 +222,13 @@ internal static class VideoCutoutEngine
             while (ReadExact(decStream, rgbFrame))
             {
                 ct.ThrowIfCancellationRequested();
-                if (isRvm)
-                {
-                    FillRgbTensor01(rgbFrame, srcTensor!, outW, outH);
-                    var inputs = new List<NamedOnnxValue>
-                    {
-                        NamedOnnxValue.CreateFromTensor("src", srcTensor!),
-                        NamedOnnxValue.CreateFromTensor("r1i", r1),
-                        NamedOnnxValue.CreateFromTensor("r2i", r2),
-                        NamedOnnxValue.CreateFromTensor("r3i", r3),
-                        NamedOnnxValue.CreateFromTensor("r4i", r4),
-                        NamedOnnxValue.CreateFromTensor("downsample_ratio", ratioTensor)
-                    };
-                    IDisposableReadOnlyCollection<DisposableNamedOnnxValue> outputs;
-                    try { outputs = session.Run(inputs); }
-                    catch (OnnxRuntimeException) when (provider != "CPU")
-                    {
-                        (session, provider) = engine.ForceCpuSession(model);
-                        outputs = session.Run(inputs);
-                    }
-                    using (outputs)
-                    {
-                        var map = outputs.ToDictionary(v => v.Name, v => v.AsTensor<float>());
-                        var fgr = map["fgr"];
-                        var pha = map["pha"];
-                        r1 = CloneTensor(map["r1o"]);
-                        r2 = CloneTensor(map["r2o"]);
-                        r3 = CloneTensor(map["r3o"]);
-                        r4 = CloneTensor(map["r4o"]);
-                        ComposeRvmOutput(fgr, pha, outFrame, outW, outH, greenScreen);
-                    }
-                }
-                else
-                {
-                    using var bmp = RgbBytesToBitmap(rgbFrame, outW, outH);
-                    var (cut, usedProvider, _) = engine.RemoveBackground(bmp, model, ct, allowCpuFallback: false);
-                    provider = usedProvider;
-                    using (cut)
-                        BitmapToRawOutput(cut, rgbFrame, prevRgb, prevAlpha, hasPrev, outFrame, outW, outH, greenScreen);
-                    Buffer.BlockCopy(rgbFrame, 0, prevRgb, 0, inBytesLen);
-                    hasPrev = true;
-                }
+                using var bmp = RgbBytesToBitmap(rgbFrame, outW, outH);
+                var (cut, usedProvider, _) = engine.RemoveBackground(bmp, model, ct, allowCpuFallback: false);
+                provider = usedProvider;
+                using (cut)
+                    BitmapToRawOutput(cut, rgbFrame, prevRgb, prevAlpha, hasPrev, outFrame, outW, outH, greenScreen);
+                Buffer.BlockCopy(rgbFrame, 0, prevRgb, 0, inBytesLen);
+                hasPrev = true;
 
                 try { encStream.Write(outFrame, 0, outFrame.Length); }
                 catch (IOException)
@@ -329,63 +284,6 @@ internal static class VideoCutoutEngine
             offset += n;
         }
         return true;
-    }
-
-    static void FillRgbTensor01(byte[] rgb, DenseTensor<float> tensor, int w, int h)
-    {
-        var span = tensor.Buffer.Span;
-        int plane = w * h;
-        for (int i = 0; i < plane; i++)
-        {
-            int j = i * 3;
-            span[i] = rgb[j] / 255f;
-            span[plane + i] = rgb[j + 1] / 255f;
-            span[plane * 2 + i] = rgb[j + 2] / 255f;
-        }
-    }
-
-    static DenseTensor<float> CloneTensor(Tensor<float> src)
-    {
-        var dims = src.Dimensions.ToArray();
-        var dst = new DenseTensor<float>(dims);
-        var span = dst.Buffer.Span;
-        int i = 0;
-        foreach (var v in src) span[i++] = v;
-        return dst;
-    }
-
-    static void ComposeRvmOutput(Tensor<float> fgr, Tensor<float> pha, byte[] dst, int w, int h, bool greenScreen)
-    {
-        int plane = w * h;
-        var fSpan = fgr is DenseTensor<float> fd ? fd.Buffer.Span : fgr.ToArray();
-        var pSpan = pha is DenseTensor<float> pd ? pd.Buffer.Span : pha.ToArray();
-
-        if (greenScreen)
-        {
-            for (int i = 0; i < plane; i++)
-            {
-                float a = Math.Clamp(pSpan[i], 0f, 1f);
-                float inv = 1f - a;
-                float r = Math.Clamp(fSpan[i], 0f, 1f) * a;
-                float g = Math.Clamp(fSpan[plane + i], 0f, 1f) * a + inv; // 绿幕 (0, 255, 0)
-                float b = Math.Clamp(fSpan[plane * 2 + i], 0f, 1f) * a;
-                int j = i * 3;
-                dst[j] = (byte)(r * 255f);
-                dst[j + 1] = (byte)(Math.Clamp(g, 0f, 1f) * 255f);
-                dst[j + 2] = (byte)(b * 255f);
-            }
-        }
-        else
-        {
-            for (int i = 0; i < plane; i++)
-            {
-                int j = i * 4;
-                dst[j] = (byte)(Math.Clamp(fSpan[i], 0f, 1f) * 255f);
-                dst[j + 1] = (byte)(Math.Clamp(fSpan[plane + i], 0f, 1f) * 255f);
-                dst[j + 2] = (byte)(Math.Clamp(fSpan[plane * 2 + i], 0f, 1f) * 255f);
-                dst[j + 3] = (byte)(Math.Clamp(pSpan[i], 0f, 1f) * 255f);
-            }
-        }
     }
 
     static Bitmap RgbBytesToBitmap(byte[] rgb, int w, int h)

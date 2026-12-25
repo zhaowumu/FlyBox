@@ -47,7 +47,8 @@
      <RadioButton x:Name="WorkTab" Tag="&#xE8C6;" Content="图片抠图" Checked="Navigate"/>
      <RadioButton x:Name="VideoTab" Tag="&#xE714;" Content="视频抠图" Checked="Navigate"/>
      <RadioButton x:Name="SpriteTab" Tag="&#xE8B2;" Content="序列帧工坊" Checked="Navigate"/>
-     <RadioButton x:Name="ModelsTab" Tag="&#xE896;" Content="模型与环境" Checked="Navigate"/>
+     <RadioButton x:Name="ModelsTab" Tag="&#xE896;" Content="模型管理" Checked="Navigate"/>
+     <RadioButton x:Name="EnvTab" Tag="&#xE7F4;" Content="运行环境" Checked="Navigate"/>
     </StackPanel>
 
     <StackPanel Margin="8,0,8,4" VerticalAlignment="Bottom">
@@ -132,7 +133,7 @@
          <TextBlock Text="源视频（也可直接拖入窗口）" Style="{StaticResource H2}" VerticalAlignment="Center"/>
         </DockPanel>
         <TextBlock x:Name="VideoFileLabel" Margin="0,10,0,4" TextWrapping="Wrap" Text="尚未选择视频文件（支持 MP4 / WebM / MOV / MKV / GIF）"/>
-        <TextBlock x:Name="VideoProbeLabel" Style="{StaticResource Minor}" Text="二次元/2D 游戏推荐 ISNet Anime 或 BEN2；装好 CUDA 后可用 BEN3 旗舰模型。"/>
+        <TextBlock x:Name="VideoProbeLabel" Style="{StaticResource Minor}" Text="推荐优先使用 BEN3（CUDA）或 BEN2，发丝薄纱可选 BiRefNet Matting，商业级通用可选 RMBG-2.0。"/>
        </StackPanel>
       </Border>
 
@@ -566,12 +567,29 @@
      </Grid>
     </Grid>
 
-    <!-- 4. 模型与环境 -->
+    <!-- 4. 模型管理（带 TAG 标签与快捷筛选） -->
     <ScrollViewer x:Name="ModelsPage" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
      <StackPanel>
-      <TextBlock Style="{StaticResource Minor}" Margin="2,0,2,12" LineHeight="21" Text="开源 ONNX 模型均按需下载到本机，支持 NVIDIA CUDA 与 Windows DirectML 显卡加速（无独显自动回退 CPU）。建议二次元插画用 ISNet Anime，真人/通用物体用 RMBG-1.4，复杂发丝薄纱用 BEN2 / BEN3 / BiRefNet。"/>
-      <StackPanel x:Name="EnvCardHost"/>
+      <DockPanel Margin="2,0,2,12">
+       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+        <Button x:Name="FilterTagAll" Content="全部" Click="PickModelFilter" Tag="" Padding="10,4" FontSize="12" Margin="0,0,5,0"/>
+        <Button x:Name="FilterTagImage" Content="图片抠图" Click="PickModelFilter" Tag="图片抠图" Padding="10,4" FontSize="12" Margin="0,0,5,0"/>
+        <Button x:Name="FilterTagVideo" Content="视频抠图" Click="PickModelFilter" Tag="视频抠图" Padding="10,4" FontSize="12" Margin="0,0,5,0"/>
+        <Button x:Name="FilterTagSprite" Content="序列帧" Click="PickModelFilter" Tag="序列帧" Padding="10,4" FontSize="12" Margin="0,0,5,0"/>
+        <Button x:Name="FilterTagHair" Content="精细发丝" Click="PickModelFilter" Tag="精细发丝" Padding="10,4" FontSize="12" Margin="0,0,5,0"/>
+        <Button x:Name="FilterTagReady" Content="已就绪" Click="PickModelFilter" Tag="__ready__" Padding="10,4" FontSize="12"/>
+       </StackPanel>
+       <TextBlock Style="{StaticResource Minor}" VerticalAlignment="Center" Margin="0,0,12,0" Text="按功能标签筛选与管理本地高精抠图模型。"/>
+      </DockPanel>
       <StackPanel x:Name="ModelCards"/>
+     </StackPanel>
+    </ScrollViewer>
+
+    <!-- 5. 运行环境（独立页：存储目录、CUDA 加速、硬件与 FFmpeg 状态） -->
+    <ScrollViewer x:Name="EnvPage" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
+     <StackPanel>
+      <TextBlock Style="{StaticResource Minor}" Margin="2,0,2,12" LineHeight="21" Text="管理模型与运行库存储目录、NVIDIA CUDA 12 / cuDNN 9 加速环境以及本机 FFmpeg / 显卡状态。"/>
+      <StackPanel x:Name="EnvCardHost"/>
      </StackPanel>
     </ScrollViewer>
    </Grid>
