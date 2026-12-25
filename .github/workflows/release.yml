@@ -29,8 +29,9 @@ jobs:
         run: |
           if ($env:GITHUB_REF_NAME -cnotmatch '^v(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})$') {throw 'Invalid version tag'}
           $version=$env:GITHUB_REF_NAME.Substring(1)
-          dotnet publish src/FlyBox/FlyBox.csproj -c Release -o dist/FlyBox "-p:Version=$version" -p:DebugType=None -p:DebugSymbols=false
+          dotnet publish src/FlyBox/FlyBox.csproj -c Release -r win-x64 --self-contained false -o dist/FlyBox "-p:Version=$version" -p:DebugType=None -p:DebugSymbols=false
           if ($LASTEXITCODE) {throw 'Build failed'}
+          Get-ChildItem dist/FlyBox -Include *.pdb,*.lib -Recurse -File | Remove-Item -Force
           Copy-Item README.md dist/FlyBox
       - name: Run offline tests
         shell: pwsh
