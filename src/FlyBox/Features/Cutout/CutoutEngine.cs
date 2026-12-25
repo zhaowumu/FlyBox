@@ -150,12 +150,19 @@ internal sealed class CutoutEngine(string root, MediaOptions network) : IDisposa
     public static CutoutModelSpec[] VideoModels => [Models[0], Models[2], Models[3], Models[1], Models[5]];
 
     readonly string modelsDir = Path.Combine(root, "Models");
+    readonly GpuInfo gpu = DetectGpu();
     readonly object sessionLock = new();
     readonly HashSet<string> cpuOnlyModels = new(StringComparer.OrdinalIgnoreCase);
     bool forceCpu;
     InferenceSession? cachedSession;
     string? cachedModelId;
     string cachedProvider = "CPU";
+
+    public CudaEnvStatus DetectCuda() => CudaRuntime.Detect(root, gpu);
+    public bool NeedsRestartForCuda => CudaRuntime.NeedsRestartForCuda(root, gpu);
+    public Task InstallCudaAsync(IProgress<(double Percent, string Text)>? progress, CancellationToken ct) =>
+        CudaRuntime.InstallAsync(root, gpu, network, progress, ct);
+    public void UninstallCuda() => CudaRuntime.Uninstall(root);
 
     public bool HasLoadedSession
     {
@@ -339,12 +346,18 @@ internal sealed class CutoutEngine(string root, MediaOptions network) : IDisposa
         return GetSession(model);
     }
 
-    internal (InferenceSession Session, string Provider) GetSession(CutoutModelSpec model, Action<string>? onStatus = null)
+    internal (InferenceSession Session, string Provider) GetSession(
+        CutoutModelSpec model, Action<string>? onStatus = null, bool allowCpuFallback = true)
     {
         lock (sessionLock)
         {
             if (cachedSession != null && cachedModelId == model.Id)
+            {
+                if (!forceCpu && !allowCpuFallback && cachedProvider == "CPU")
+                    throw new InvalidOperationException(
+                        $"{model.Name} 暂不兼容 DirectML 显卡加速，已停止以避免 CPU 慢速硬跑。请换用 BEN2 / ISNet Anime / RMBG-1.4，或勾选左下角「仅使用 CPU」强制运行。");
                 return (cachedSession, cachedProvider);
+            }
 
             cachedSession?.Dispose();
             cachedSession = null;
@@ -354,23 +367,40 @@ internal sealed class CutoutEngine(string root, MediaOptions network) : IDisposa
             if (!File.Exists(path))
                 throw new FileNotFoundException("模型尚未下载，请先点击下载模型。", path);
 
+            bool useCuda = CudaRuntime.EnsureNativeResolver(root, gpu);
+            string gpuLabel = useCuda ? "CUDA" : "DirectML";
+
             onStatus?.Invoke(forceCpu
                 ? $"正在加载 {model.Name} 到 CPU（首次需 1~3 秒）…"
-                : $"正在加载 {model.Name} 到显卡（首次编译需 2~5 秒，请稍候）…");
+                : $"正在加载 {model.Name} 到显卡 {gpuLabel}（首次编译需 2~5 秒，请稍候）…");
 
             if (!forceCpu && !cpuOnlyModels.Contains(model.Id))
             {
                 try
                 {
-                    var dml = new SessionOptions
+                    if (useCuda)
                     {
-                        GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_BASIC,
-                        EnableMemoryPattern = false,
-                        ExecutionMode = ExecutionMode.ORT_SEQUENTIAL
-                    };
-                    dml.AppendExecutionProvider_DML(0);
-                    cachedSession = new InferenceSession(path, dml);
-                    cachedProvider = "GPU (DirectML)";
+                        var cuda = new SessionOptions
+                        {
+                            GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,
+                            ExecutionMode = ExecutionMode.ORT_SEQUENTIAL
+                        };
+                        cuda.AppendExecutionProvider_CUDA(0);
+                        cachedSession = new InferenceSession(path, cuda);
+                        cachedProvider = "GPU (CUDA)";
+                    }
+                    else
+                    {
+                        var dml = new SessionOptions
+                        {
+                            GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_BASIC,
+                            EnableMemoryPattern = false,
+                            ExecutionMode = ExecutionMode.ORT_SEQUENTIAL
+                        };
+                        dml.AppendExecutionProvider_DML(0);
+                        cachedSession = new InferenceSession(path, dml);
+                        cachedProvider = "GPU (DirectML)";
+                    }
                 }
                 catch
                 {
@@ -380,6 +410,19 @@ internal sealed class CutoutEngine(string root, MediaOptions network) : IDisposa
 
             if (cachedSession == null)
             {
+                if (!forceCpu && !allowCpuFallback)
+                {
+                    string hint = useCuda
+                        ? $"{model.Name} CUDA 显卡加载失败（显存不足或驱动异常），已停止以避免 CPU 慢速硬跑。请降低分辨率上限、换用 BEN2 / ISNet Anime，或勾选左下角「仅使用 CPU」。"
+                        : CudaRuntime.IsNvidia(gpu)
+                            ? $"{model.Name} 暂不兼容 DirectML 显卡加速。请点击左侧「安装 CUDA 环境」（或进入「模型管理」）启用 NVIDIA CUDA 加速，或换用 BEN2 / ISNet Anime。"
+                            : $"{model.Name} 暂不兼容 DirectML 显卡加速，已停止以避免 CPU 慢速硬跑。请换用 BEN2 / ISNet Anime / RMBG-1.4，或勾选左下角「仅使用 CPU」强制运行。";
+                    throw new InvalidOperationException(hint);
+                }
+
+                if (!forceCpu)
+                    onStatus?.Invoke($"{gpuLabel} 暂不支持 {model.Name}，已自动回退到 CPU 加载…");
+
                 var cpu = new SessionOptions
                 {
                     GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,
@@ -400,40 +443,132 @@ internal sealed class CutoutEngine(string root, MediaOptions network) : IDisposa
     {
         ct.ThrowIfCancellationRequested();
         var watch = System.Diagnostics.Stopwatch.StartNew();
-        var (session, provider) = GetSession(model, onStatus);
+        var (session, provider) = GetSession(model, onStatus, allowCpuFallback);
         ct.ThrowIfCancellationRequested();
         onStatus?.Invoke($"正在使用 {model.Name} 抠图（{provider}）…");
 
         const int inputSize = 1024;
-        var inputName = session.InputMetadata.Keys.First();
-        var tensor = Preprocess(source, inputSize, model.Mean, model.Std);
+        var inputMeta = session.InputMetadata.First();
+        var inputName = inputMeta.Key;
+        var inputValue = CreateInputValue(source, inputName, inputMeta.Value.ElementType, inputSize, model.Mean, model.Std);
 
         ct.ThrowIfCancellationRequested();
         IDisposableReadOnlyCollection<DisposableNamedOnnxValue> results;
         try
         {
-            results = session.Run([NamedOnnxValue.CreateFromTensor(inputName, tensor)]);
+            results = session.Run([inputValue]);
         }
         catch (OnnxRuntimeException) when (provider != "CPU")
         {
             if (!allowCpuFallback)
-                throw new InvalidOperationException("显卡显存不足或 DirectML 算子不兼容，已停止以避免 CPU 满载。请降低分辨率上限或换用 ISNet Anime / RMBG-1.4。");
+                throw new InvalidOperationException("显卡显存不足或 DirectML 算子不兼容，已停止以避免 CPU 满载。请降低分辨率上限或换用 BEN2 / ISNet Anime / RMBG-1.4。");
             (session, provider) = ForceCpuSession(model);
-            inputName = session.InputMetadata.Keys.First();
-            results = session.Run([NamedOnnxValue.CreateFromTensor(inputName, tensor)]);
+            inputMeta = session.InputMetadata.First();
+            inputName = inputMeta.Key;
+            inputValue = CreateInputValue(source, inputName, inputMeta.Value.ElementType, inputSize, model.Mean, model.Std);
+            results = session.Run([inputValue]);
         }
         using (results)
         {
-            var output = results.First().AsTensor<float>();
+            var (vals, outW, outH) = ReadMaskOutput(results.First(), inputSize, model.ApplySigmoid);
             ct.ThrowIfCancellationRequested();
 
-            int outH = output.Dimensions.Length >= 2 ? output.Dimensions[^2] : inputSize;
-            int outW = output.Dimensions.Length >= 1 ? output.Dimensions[^1] : inputSize;
-            using var maskSmall = BuildMaskBitmap(output, outW, outH, model.ApplySigmoid);
+            using var maskSmall = BuildMaskBitmap(vals, outW, outH);
             var result = ApplyMask(source, maskSmall);
             watch.Stop();
             return (result, provider, watch.ElapsedMilliseconds);
         }
+    }
+
+    static NamedOnnxValue CreateInputValue(Bitmap src, string name, Type elementType, int size, float[] mean, float[] std)
+    {
+        var tensor = Preprocess(src, size, mean, std);
+        if (elementType == typeof(Float16))
+        {
+            var srcSpan = tensor.Buffer.Span;
+            var fp16 = new DenseTensor<Float16>([1, 3, size, size]);
+            var dstSpan = fp16.Buffer.Span;
+            for (int i = 0; i < srcSpan.Length; i++)
+                dstSpan[i] = (Float16)srcSpan[i];
+            return NamedOnnxValue.CreateFromTensor(name, fp16);
+        }
+        return NamedOnnxValue.CreateFromTensor(name, tensor);
+    }
+
+    static (float[] Values, int Width, int Height) ReadMaskOutput(DisposableNamedOnnxValue value, int fallbackSize, bool sigmoid)
+    {
+        if (value.AsTensor<float>() is Tensor<float> f32)
+        {
+            int h = f32.Dimensions.Length >= 2 ? f32.Dimensions[^2] : fallbackSize;
+            int w = f32.Dimensions.Length >= 1 ? f32.Dimensions[^1] : fallbackSize;
+            int total = w * h;
+            float[] vals = new float[total];
+            if (f32 is DenseTensor<float> dense && dense.Buffer.Length >= total)
+            {
+                var span = dense.Buffer.Span;
+                for (int i = 0; i < total; i++)
+                {
+                    float raw = span[i];
+                    vals[i] = sigmoid ? 1f / (1f + MathF.Exp(-Math.Clamp(raw, -40f, 40f))) : raw;
+                }
+            }
+            else
+            {
+                int i = 0;
+                foreach (var raw in f32)
+                {
+                    if (i >= total) break;
+                    vals[i++] = sigmoid ? 1f / (1f + MathF.Exp(-Math.Clamp(raw, -40f, 40f))) : raw;
+                }
+            }
+            return (vals, w, h);
+        }
+
+        if (value.AsTensor<Float16>() is Tensor<Float16> f16)
+        {
+            int h = f16.Dimensions.Length >= 2 ? f16.Dimensions[^2] : fallbackSize;
+            int w = f16.Dimensions.Length >= 1 ? f16.Dimensions[^1] : fallbackSize;
+            int total = w * h;
+            float[] vals = new float[total];
+            if (f16 is DenseTensor<Float16> dense && dense.Buffer.Length >= total)
+            {
+                var span = dense.Buffer.Span;
+                for (int i = 0; i < total; i++)
+                {
+                    float raw = (float)span[i];
+                    vals[i] = sigmoid ? 1f / (1f + MathF.Exp(-Math.Clamp(raw, -40f, 40f))) : raw;
+                }
+            }
+            else
+            {
+                int i = 0;
+                foreach (var raw16 in f16)
+                {
+                    if (i >= total) break;
+                    float raw = (float)raw16;
+                    vals[i++] = sigmoid ? 1f / (1f + MathF.Exp(-Math.Clamp(raw, -40f, 40f))) : raw;
+                }
+            }
+            return (vals, w, h);
+        }
+
+        if (value.AsTensor<BFloat16>() is Tensor<BFloat16> bf16)
+        {
+            int h = bf16.Dimensions.Length >= 2 ? bf16.Dimensions[^2] : fallbackSize;
+            int w = bf16.Dimensions.Length >= 1 ? bf16.Dimensions[^1] : fallbackSize;
+            int total = w * h;
+            float[] vals = new float[total];
+            int i = 0;
+            foreach (var rawBf in bf16)
+            {
+                if (i >= total) break;
+                float raw = (float)rawBf;
+                vals[i++] = sigmoid ? 1f / (1f + MathF.Exp(-Math.Clamp(raw, -40f, 40f))) : raw;
+            }
+            return (vals, w, h);
+        }
+
+        throw new NotSupportedException($"暂不支持的模型输出张量类型：{value.ElementType}。");
     }
 
     static DenseTensor<float> Preprocess(Bitmap src, int size, float[] mean, float[] std)
@@ -478,17 +613,13 @@ internal sealed class CutoutEngine(string root, MediaOptions network) : IDisposa
         return tensor;
     }
 
-    static Bitmap BuildMaskBitmap(Tensor<float> output, int w, int h, bool sigmoid)
+    static Bitmap BuildMaskBitmap(float[] vals, int w, int h)
     {
         int total = w * h;
-        float[] vals = new float[total];
         float min = float.MaxValue, max = float.MinValue;
-        int i = 0;
-        foreach (var raw in output)
+        for (int i = 0; i < total; i++)
         {
-            if (i >= total) break;
-            float v = sigmoid ? 1f / (1f + MathF.Exp(-Math.Clamp(raw, -40f, 40f))) : raw;
-            vals[i++] = v;
+            float v = vals[i];
             if (v < min) min = v;
             if (v > max) max = v;
         }

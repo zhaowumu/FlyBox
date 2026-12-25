@@ -42,13 +42,24 @@ public partial class CutoutWindow : Window
         ModelPicker.SelectedIndex = 0;
         VideoModelPicker.ItemsSource = CutoutEngine.VideoModels.Select(m => CutoutEngine.ChoiceLabel(m, gpu)).ToList();
         VideoModelPicker.SelectedIndex = 0;
+        SpriteModelPicker.ItemsSource = CutoutEngine.VideoModels.Select(m => CutoutEngine.ChoiceLabel(m, gpu)).ToList();
+        SpriteModelPicker.SelectedIndex = 0;
+        InitSpriteStudio();
         WorkTab.IsChecked = true;
         PreviewKeyDown += (_, e) =>
         {
-            if (e.Key == Key.V && Keyboard.Modifiers == ModifierKeys.Control)
+            if (e.Key == Key.V && Keyboard.Modifiers == ModifierKeys.Control && WorkTab.IsChecked == true)
             {
                 e.Handled = true;
                 PasteImage(this, e);
+            }
+            else if (SpriteTab.IsChecked == true && Keyboard.FocusedElement is not TextBox)
+            {
+                if (e.Key == Key.Space) { e.Handled = true; SpriteTogglePlay(this, e); }
+                else if (e.Key == Key.Left) { e.Handled = true; SpritePrevFrame(this, e); }
+                else if (e.Key == Key.Right) { e.Handled = true; SpriteNextFrame(this, e); }
+                else if (e.Key == Key.OemOpenBrackets) { e.Handled = true; SpriteSetInPoint(this, e); }
+                else if (e.Key == Key.OemCloseBrackets) { e.Handled = true; SpriteSetOutPoint(this, e); }
             }
         };
         idleUnloadTimer.Tick += (_, _) =>
@@ -65,6 +76,7 @@ public partial class CutoutWindow : Window
             if (!lifetime.IsCancellationRequested)
             {
                 e.Cancel = true;
+                StopSpritePlayback();
                 Hide();
                 if (!busy && engine.HasLoadedSession) idleUnloadTimer.Start();
             }
@@ -85,6 +97,9 @@ public partial class CutoutWindow : Window
     internal void Terminate()
     {
         idleUnloadTimer.Stop();
+        StopSpritePlayback();
+        ClearSourcePreview();
+        ClearSpriteFrames();
         lifetime.Cancel();
         currentOp?.Cancel();
         engine.Dispose();
@@ -96,16 +111,38 @@ public partial class CutoutWindow : Window
         CutoutEngine.ImageModels[Math.Clamp(ModelPicker.SelectedIndex, 0, CutoutEngine.ImageModels.Length - 1)];
     CutoutModelSpec SelectedVideoModel =>
         CutoutEngine.VideoModels[Math.Clamp(VideoModelPicker.SelectedIndex, 0, CutoutEngine.VideoModels.Length - 1)];
+    CutoutModelSpec SelectedSpriteModel =>
+        CutoutEngine.VideoModels[Math.Clamp(SpriteModelPicker.SelectedIndex, 0, CutoutEngine.VideoModels.Length - 1)];
 
     void Navigate(object sender, RoutedEventArgs e)
     {
         if (ModelsPage == null) return;
         WorkPage.Visibility = sender == WorkTab ? Visibility.Visible : Visibility.Collapsed;
         VideoPage.Visibility = sender == VideoTab ? Visibility.Visible : Visibility.Collapsed;
+        SpritePage.Visibility = sender == SpriteTab ? Visibility.Visible : Visibility.Collapsed;
         ModelsPage.Visibility = sender == ModelsTab ? Visibility.Visible : Visibility.Collapsed;
-        Heading.Text = sender == WorkTab ? "图片抠图" : sender == VideoTab ? "视频抠图" : "模型管理";
+        Heading.Text = sender == WorkTab ? "图片抠图"
+            : sender == VideoTab ? "视频抠图"
+            : sender == SpriteTab ? "2D 序列帧工坊"
+            : "模型与环境";
+        if (sender != SpriteTab) StopSpritePlayback();
         if (sender == ModelsTab) RefreshModelCards();
+        if (sender == SpriteTab) RefreshSpriteVisuals();
     }
+
+    void WorkBgChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (WorkPreviewBg == null) return;
+        WorkPreviewBg.Background = PickPreviewBrush(WorkBgPicker.SelectedIndex);
+    }
+
+    System.Windows.Media.Brush PickPreviewBrush(int index) => index switch
+    {
+        1 => new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(18, 20, 24)),
+        2 => new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(245, 245, 245)),
+        3 => new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0, 177, 64)),
+        _ => (System.Windows.Media.Brush)FindResource("CheckerBrush")
+    };
 
     void ModelChanged(object sender, SelectionChangedEventArgs e) => UpdateRunButtonLabel();
     void VideoModelChanged(object sender, SelectionChangedEventArgs e) => UpdateRunButtonLabel();
@@ -138,13 +175,32 @@ public partial class CutoutWindow : Window
         Status.Text = "已卸载模型并释放显存。";
     }
 
-    void RefreshModelCards()
+    void UpdateSideInfo()
     {
         int ready = CutoutEngine.Models.Count(engine.IsDownloaded);
+        var cuda = engine.DetectCuda();
         string gpuLine = gpu.HasGpu ? $"{gpu.ShortName} · {gpu.VramGb:0.#}G" : "未检测到独显";
-        SideInfo.Text = $"显卡   {gpuLine}\n模型   {ready} / {CutoutEngine.Models.Length} 已就绪\n模式   {(engine.ForceCpu ? "CPU (限半核)" : "优先 DirectML")}\n显存   {engine.LoadedSummary}";
+        string modeLine = engine.ForceCpu
+            ? "CPU (限半核)"
+            : cuda.Ready
+                ? (engine.NeedsRestartForCuda ? "DirectML (重启切 CUDA)" : "优先 CUDA")
+                : "优先 DirectML";
+        SideInfo.Text = $"显卡   {gpuLine}\n模型   {ready} / {CutoutEngine.Models.Length} 已就绪\n模式   {modeLine}\n显存   {engine.LoadedSummary}";
         if (ReleaseVramBtn != null) ReleaseVramBtn.IsEnabled = !busy && engine.HasLoadedSession;
+        if (InstallCudaSideBtn != null)
+        {
+            InstallCudaSideBtn.Visibility = cuda.IsNvidiaGpu && !cuda.Ready ? Visibility.Visible : Visibility.Collapsed;
+            InstallCudaSideBtn.IsEnabled = !busy;
+        }
+    }
+
+    void RefreshModelCards()
+    {
+        UpdateSideInfo();
         UpdateRunButtonLabel();
+
+        EnvCardHost.Children.Clear();
+        BuildCudaEnvCard();
 
         ModelCards.Children.Clear();
         foreach (var model in CutoutEngine.Models)
@@ -203,6 +259,109 @@ public partial class CutoutWindow : Window
         }
     }
 
+    void BuildCudaEnvCard()
+    {
+        var cuda = engine.DetectCuda();
+        var card = new Border { Style = (Style)FindResource("Sheet"), Padding = new Thickness(20, 16, 20, 16), Margin = new Thickness(0, 0, 0, 14) };
+        var dock = new DockPanel();
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(14, 0, 0, 0) };
+
+        if (cuda.IsNvidiaGpu)
+        {
+            if (!cuda.Ready)
+            {
+                var installBtn = new Button { Content = "一键安装 CUDA 环境", Style = (Style)FindResource("Main"), IsEnabled = !busy };
+                installBtn.Click += InstallCuda;
+                actions.Children.Add(installBtn);
+            }
+            else
+            {
+                var openBtn = new Button { Content = "打开目录", Margin = new Thickness(0, 0, 8, 0), IsEnabled = !busy };
+                openBtn.Click += (_, _) =>
+                {
+                    try
+                    {
+                        Directory.CreateDirectory(cuda.InstallDir);
+                        Process.Start(new ProcessStartInfo(cuda.InstallDir) { UseShellExecute = true });
+                    }
+                    catch { Status.Text = "无法打开 CUDA 运行库目录。"; }
+                };
+                var delBtn = new Button { Content = "卸载环境", IsEnabled = !busy };
+                delBtn.Click += (_, _) =>
+                {
+                    try
+                    {
+                        engine.UninstallCuda();
+                        Status.Text = "已卸载 FlyBox 独立 CUDA 运行库。";
+                        RefreshModelCards();
+                    }
+                    catch (Exception ex) { Status.Text = ex.Message; }
+                };
+                actions.Children.Add(openBtn);
+                actions.Children.Add(delBtn);
+            }
+        }
+
+        DockPanel.SetDock(actions, Dock.Right);
+        dock.Children.Add(actions);
+
+        var left = new StackPanel();
+        string badge = !cuda.IsNvidiaGpu
+            ? "DirectML 模式"
+            : cuda.Ready
+                ? (engine.NeedsRestartForCuda ? "已安装（重启 FlyBox 生效）" : "CUDA 已就绪")
+                : "未安装";
+        var title = new TextBlock { Text = $"GPU 加速环境（NVIDIA CUDA）   ·   {badge}", Style = (Style)FindResource("H2") };
+        string detail = !cuda.IsNvidiaGpu
+            ? "未检测到 NVIDIA 显卡，当前使用 Windows DirectML 加速（无需安装 CUDA）。"
+            : cuda.Ready
+                ? $"已启用 CUDA 12 + cuDNN 9 加速（BEN3 / BEN2 / BiRefNet 均可用显卡满速推理）。\n运行库目录：{cuda.InstallDir}"
+                : $"检测到 {gpu.ShortName}，缺少：{string.Join("、", cuda.MissingItems)}。\n点击右侧按钮将自动下载精简运行库到 {cuda.InstallDir}（复用本机已有 CUDA，不影响系统环境）。";
+        var desc = new TextBlock { Text = detail, Style = (Style)FindResource("Minor"), LineHeight = 20, Margin = new Thickness(0, 6, 0, 0), TextWrapping = TextWrapping.Wrap };
+        left.Children.Add(title);
+        left.Children.Add(desc);
+        dock.Children.Add(left);
+
+        card.Child = dock;
+        EnvCardHost.Children.Add(card);
+    }
+
+    async void InstallCuda(object sender, RoutedEventArgs e)
+    {
+        if (busy) return;
+        SetBusy(true, true);
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        currentOp = cts;
+        var progress = new Progress<(double Percent, string Text)>(p =>
+        {
+            BusyBar.IsIndeterminate = p.Percent <= 0;
+            BusyBar.Value = p.Percent;
+            Status.Text = p.Text;
+        });
+        try
+        {
+            Status.Text = "正在检测并准备安装 CUDA 加速环境…";
+            await engine.InstallCudaAsync(progress, cts.Token);
+            Status.Text = engine.NeedsRestartForCuda
+                ? "CUDA 加速环境已安装就绪！因本次已使用过 DirectML，请重启 FlyBox 生效。"
+                : "CUDA 加速环境已就绪，现在可以直接使用 BEN3 等模型进行 GPU 加速抠图！";
+        }
+        catch (OperationCanceledException)
+        {
+            Status.Text = "已取消 CUDA 环境安装。";
+        }
+        catch (Exception ex)
+        {
+            Status.Text = $"CUDA 环境安装失败：{ex.Message}（可在「媒体下载 → 引擎与设置」检查网络代理）。";
+        }
+        finally
+        {
+            currentOp = null;
+            SetBusy(false, false);
+            RefreshModelCards();
+        }
+    }
+
     async Task<bool> DownloadModelInteractiveAsync(CutoutModelSpec model)
     {
         if (busy) return false;
@@ -240,15 +399,27 @@ public partial class CutoutWindow : Window
         }
     }
 
-    void SetBusy(bool active, bool showBar, bool cancellableVideo = false)
+    void SetBusy(bool active, bool showBar, bool cancellableVideo = false, bool cancellableSprite = false)
     {
         busy = active;
         ModelPicker.IsEnabled = PasteBtn.IsEnabled = PickBtn.IsEnabled = UseCpuCheck.IsEnabled = !active;
         if (ReleaseVramBtn != null) ReleaseVramBtn.IsEnabled = !active && engine.HasLoadedSession;
+        if (InstallCudaSideBtn != null) InstallCudaSideBtn.IsEnabled = !active;
         VideoModelPicker.IsEnabled = VideoFormatPicker.IsEnabled = VideoHeightPicker.IsEnabled = VideoFpsPicker.IsEnabled = PickVideoBtn.IsEnabled = !active;
         RunBtn.IsEnabled = !active;
         RunVideoBtn.IsEnabled = !active || cancellableVideo;
         if (cancellableVideo && active) RunVideoBtn.Content = "停止抠图";
+        if (SpriteExtractBtn != null)
+        {
+            SpritePickVideoBtn.IsEnabled = SpritePickPngsBtn.IsEnabled = SpriteModelPicker.IsEnabled =
+                SpriteSkipCutoutCheck.IsEnabled = Step1Btn.IsEnabled =
+                SpriteExportDollGameBtn.IsEnabled = SpriteExportPhaserBtn.IsEnabled = SpriteExportPngBtn.IsEnabled = !active;
+            Step2Btn.IsEnabled = !active && spriteFrames.Count > 0;
+            Step3Btn.IsEnabled = !active && spriteFrames.Count > 0;
+            SpriteExtractBtn.IsEnabled = !active || cancellableSprite;
+            if (cancellableSprite && active) SpriteExtractBtn.Content = "停止抠图";
+            else UpdateStep1Summary();
+        }
         BusyBar.Visibility = showBar ? Visibility.Visible : Visibility.Collapsed;
         if (showBar) { BusyBar.IsIndeterminate = true; BusyBar.Value = 0; }
         if (!active) UpdateRunButtonLabel();
@@ -266,7 +437,14 @@ public partial class CutoutWindow : Window
         if (e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0)
         {
             string ext = Path.GetExtension(files[0]).ToLowerInvariant();
-            if (ext is ".mp4" or ".webm" or ".mov" or ".mkv" or ".avi" or ".gif")
+            bool isVideo = ext is ".mp4" or ".webm" or ".mov" or ".mkv" or ".avi" or ".gif";
+            if (SpriteTab.IsChecked == true)
+            {
+                if (isVideo) LoadSpriteSourceVideo(files[0], autoSkipCutout: ext == ".webm");
+                else LoadSpriteSourcePngs(files);
+                return;
+            }
+            if (isVideo)
                 LoadVideoFile(files[0]);
             else
                 LoadSourceFromFile(files[0]);
@@ -288,6 +466,7 @@ public partial class CutoutWindow : Window
         videoInputPath = path;
         videoOutputPath = null;
         RevealVideoBtn.Visibility = Visibility.Collapsed;
+        SendVideoToSpriteBtn.Visibility = Visibility.Collapsed;
         VideoFileLabel.Text = path;
         VideoTab.IsChecked = true;
         try
@@ -357,6 +536,7 @@ public partial class CutoutWindow : Window
             BusyBar.Value = p.Percent;
             Status.Text = p.Text;
             VideoResultHint.Text = p.Text;
+            UpdateSideInfo();
         });
 
         try
@@ -367,6 +547,7 @@ public partial class CutoutWindow : Window
             VideoResultTitle.Text = $"完成 · {Path.GetFileName(res.OutputPath)}";
             VideoResultHint.Text = $"共处理 {res.Frames} 帧，耗时 {res.ElapsedMs / 1000.0:0.1} 秒（{res.Provider}）。";
             RevealVideoBtn.Visibility = Visibility.Visible;
+            SendVideoToSpriteBtn.Visibility = Visibility.Visible;
             Status.Text = "视频抠图已完成：" + Path.GetFileName(res.OutputPath);
         }
         catch (OperationCanceledException)

@@ -1,7 +1,7 @@
 <Window x:Class="FlyBox.CutoutWindow"
  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:FlyBox"
- Title="FlyBox · 智能抠图" Width="980" Height="685" MinWidth="860" MinHeight="580"
+ Title="FlyBox · 抠图与序列帧工坊" Width="1180" Height="760" MinWidth="980" MinHeight="640"
  WindowStartupLocation="CenterScreen" Background="{DynamicResource CanvasBrush}" Foreground="{DynamicResource InkBrush}"
  FontFamily="Microsoft YaHei UI" FontSize="13" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display"
  AllowDrop="True" DragOver="WindowDragOver" Drop="WindowDrop">
@@ -31,59 +31,71 @@
  </Window.Resources>
 
  <Grid x:Name="Surface" Background="{DynamicResource CanvasBrush}">
-  <Grid.ColumnDefinitions><ColumnDefinition Width="191"/><ColumnDefinition/></Grid.ColumnDefinitions>
-  <Border Background="{DynamicResource NavBrush}" Padding="14,22">
+  <Grid.ColumnDefinitions><ColumnDefinition Width="196"/><ColumnDefinition/></Grid.ColumnDefinitions>
+
+  <!-- 左侧导航与状态栏 -->
+  <Border Background="{DynamicResource NavBrush}" Padding="14,20">
    <DockPanel>
     <StackPanel DockPanel.Dock="Top">
-     <StackPanel Orientation="Horizontal" Margin="6,0,0,32">
-      <local:Fox Width="47" Height="47"/>
+     <StackPanel Orientation="Horizontal" Margin="6,0,0,26">
+      <local:Fox Width="45" Height="45"/>
       <StackPanel Margin="9,2,0,0">
-       <TextBlock Text="FlyBox" FontFamily="Segoe UI" FontSize="21" FontWeight="Bold" Foreground="{DynamicResource NavInkBrush}"/>
-       <TextBlock Text="智能抠图" FontSize="12" Foreground="{DynamicResource NavTextBrush}"/>
+       <TextBlock Text="FlyBox" FontFamily="Segoe UI" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource NavInkBrush}"/>
+       <TextBlock Text="抠图与序列帧工坊" FontSize="11.5" Foreground="{DynamicResource NavTextBrush}"/>
       </StackPanel>
      </StackPanel>
      <RadioButton x:Name="WorkTab" Tag="&#xE8C6;" Content="图片抠图" Checked="Navigate"/>
      <RadioButton x:Name="VideoTab" Tag="&#xE714;" Content="视频抠图" Checked="Navigate"/>
-     <RadioButton x:Name="ModelsTab" Tag="&#xE896;" Content="模型管理" Checked="Navigate"/>
+     <RadioButton x:Name="SpriteTab" Tag="&#xE8B2;" Content="序列帧工坊" Checked="Navigate"/>
+     <RadioButton x:Name="ModelsTab" Tag="&#xE896;" Content="模型与环境" Checked="Navigate"/>
     </StackPanel>
-    <StackPanel Margin="10" VerticalAlignment="Bottom">
-     <CheckBox x:Name="UseCpuCheck" Click="ToggleCpuMode" Content="仅使用 CPU（限半核）" Foreground="{DynamicResource NavTextBrush}" FontSize="12" Margin="0,0,0,10" ToolTip="关闭时优先使用 DirectML 显卡加速；显存不足时可勾选此项安全使用 CPU"/>
+
+    <StackPanel Margin="8,0,8,4" VerticalAlignment="Bottom">
+     <CheckBox x:Name="UseCpuCheck" Click="ToggleCpuMode" Content="仅使用 CPU（限半核）" Foreground="{DynamicResource NavTextBrush}" FontSize="12" Margin="0,0,0,10" ToolTip="关闭时优先使用 CUDA / DirectML 显卡加速；显存不足时可勾选此项安全使用 CPU"/>
+     <Button x:Name="InstallCudaSideBtn" Content="安装 CUDA 环境" Click="InstallCuda" HorizontalAlignment="Left" Padding="10,5" FontSize="12" Margin="0,0,0,8" Style="{StaticResource Main}" Visibility="Collapsed" ToolTip="安装精简 CUDA 12 + cuDNN 9 运行库到用户目录，让 BEN3 等旗舰模型支持 NVIDIA 显卡加速"/>
      <Button x:Name="ReleaseVramBtn" Content="释放显存" Click="ReleaseVram" HorizontalAlignment="Left" Padding="10,5" FontSize="12" Margin="0,0,0,10" IsEnabled="False" ToolTip="立刻卸载已缓存的模型并归还显存（关窗 60 秒后也会自动释放）"/>
-     <TextBlock Foreground="{DynamicResource NavActiveBrush}" Text="●  纯本地推理" Margin="0,0,0,8"/>
-     <TextBlock x:Name="SideInfo" Foreground="{DynamicResource NavTextBrush}" FontSize="12" LineHeight="22" TextWrapping="Wrap"/>
+     <TextBlock Foreground="{DynamicResource NavActiveBrush}" Text="●  纯本地推理" Margin="0,0,0,6"/>
+     <TextBlock x:Name="SideInfo" Foreground="{DynamicResource NavTextBrush}" FontSize="12" LineHeight="21" TextWrapping="Wrap"/>
     </StackPanel>
    </DockPanel>
   </Border>
 
-  <DockPanel Grid.Column="1" Margin="26,22,26,18">
-   <Grid DockPanel.Dock="Top" Margin="0,0,0,16">
-    <TextBlock x:Name="Heading" VerticalAlignment="Center" FontSize="23" FontWeight="Bold"/>
-    <Button Click="OpenModelsFolder" Content="打开模型目录" HorizontalAlignment="Right" Background="{DynamicResource AccentSoftBrush}" Foreground="{DynamicResource AccentInkBrush}"/>
+  <!-- 右侧主工作区 -->
+  <DockPanel Grid.Column="1" Margin="24,18,24,14">
+   <Grid DockPanel.Dock="Top" Margin="0,0,0,14">
+    <TextBlock x:Name="Heading" VerticalAlignment="Center" FontSize="22" FontWeight="Bold"/>
+    <Button Click="OpenModelsFolder" Content="打开模型目录" HorizontalAlignment="Right" Padding="12,7" Background="{DynamicResource AccentSoftBrush}" Foreground="{DynamicResource AccentInkBrush}"/>
    </Grid>
 
    <StackPanel DockPanel.Dock="Bottom" Margin="2,10,0,0">
-    <ProgressBar x:Name="BusyBar" Height="4" BorderThickness="0" Foreground="{DynamicResource AccentBrush}" Margin="0,0,0,8" Visibility="Collapsed"/>
-    <TextBlock x:Name="Status" Style="{StaticResource Minor}" Text="支持拖入图片、选择文件或按 Ctrl+V 粘贴截图，全程本机离线抠图。"/>
+    <ProgressBar x:Name="BusyBar" Height="4" BorderThickness="0" Foreground="{DynamicResource AccentBrush}" Margin="0,0,0,6" Visibility="Collapsed"/>
+    <TextBlock x:Name="Status" Style="{StaticResource Minor}" Text="支持拖入图片、视频或 PNG 序列，全程本机离线处理。"/>
    </StackPanel>
 
    <Grid>
-    <!-- 抠图工作台 -->
+    <!-- 1. 图片抠图 -->
     <DockPanel x:Name="WorkPage">
-     <Border DockPanel.Dock="Top" Style="{StaticResource Sheet}" Padding="16,12" Margin="0,0,0,14">
+     <Border DockPanel.Dock="Top" Style="{StaticResource Sheet}" Padding="14,10" Margin="0,0,0,12">
       <DockPanel>
        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+        <ComboBox x:Name="WorkBgPicker" Width="88" Padding="6,5" Margin="0,0,8,0" SelectedIndex="0" SelectionChanged="WorkBgChanged" ToolTip="预览背景">
+         <ComboBoxItem>棋盘格</ComboBoxItem>
+         <ComboBoxItem>纯黑底</ComboBoxItem>
+         <ComboBoxItem>纯白底</ComboBoxItem>
+         <ComboBoxItem>绿幕底</ComboBoxItem>
+        </ComboBox>
         <Button x:Name="PasteBtn" Content="粘贴图片" Click="PasteImage" Margin="0,0,8,0"/>
         <Button x:Name="PickBtn" Content="选择文件" Click="PickFile" Margin="0,0,8,0"/>
         <Button x:Name="RunBtn" Content="✂️ 开始抠图" Click="RunCutout" Style="{StaticResource Main}" Padding="16,8"/>
        </StackPanel>
        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
         <TextBlock Text="模型" VerticalAlignment="Center" Margin="0,0,10,0"/>
-        <ComboBox x:Name="ModelPicker" Width="345" Padding="8,6" SelectionChanged="ModelChanged"/>
+        <ComboBox x:Name="ModelPicker" Width="320" Padding="8,6" SelectionChanged="ModelChanged"/>
        </StackPanel>
       </DockPanel>
      </Border>
 
-     <Border DockPanel.Dock="Bottom" Style="{StaticResource Sheet}" Padding="16,11" Margin="0,14,0,0">
+     <Border DockPanel.Dock="Bottom" Style="{StaticResource Sheet}" Padding="14,10" Margin="0,12,0,0">
       <DockPanel>
        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
         <Button x:Name="CompareBtn" Content="查看原图" Click="ToggleCompare" IsEnabled="False" Margin="0,0,8,0"/>
@@ -95,7 +107,7 @@
      </Border>
 
      <Border Style="{StaticResource Sheet}" Padding="12" ClipToBounds="True">
-      <Border CornerRadius="10" Background="{StaticResource CheckerBrush}" ClipToBounds="True">
+      <Border x:Name="WorkPreviewBg" CornerRadius="10" Background="{StaticResource CheckerBrush}" ClipToBounds="True">
        <Grid>
         <Image x:Name="PreviewImage" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" Margin="8"/>
         <StackPanel x:Name="DropHint" VerticalAlignment="Center" HorizontalAlignment="Center">
@@ -110,25 +122,25 @@
      </Border>
     </DockPanel>
 
-    <!-- 视频抠图 -->
+    <!-- 2. 视频抠图 -->
     <ScrollViewer x:Name="VideoPage" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
      <StackPanel>
-      <Border Style="{StaticResource Sheet}" Padding="20" Margin="0,0,0,14">
+      <Border Style="{StaticResource Sheet}" Padding="18" Margin="0,0,0,12">
        <StackPanel>
         <DockPanel>
          <Button x:Name="PickVideoBtn" DockPanel.Dock="Right" Content="选择视频" Click="PickVideo" Padding="14,7"/>
          <TextBlock Text="源视频（也可直接拖入窗口）" Style="{StaticResource H2}" VerticalAlignment="Center"/>
         </DockPanel>
-        <TextBlock x:Name="VideoFileLabel" Margin="0,12,0,4" TextWrapping="Wrap" Text="尚未选择视频文件（支持 MP4 / WebM / MOV / MKV / GIF）"/>
-        <TextBlock x:Name="VideoProbeLabel" Style="{StaticResource Minor}" Text="二次元/AI 短视频推荐 ISNet Anime，真人/写实视频推荐 RMBG-1.4；RVM 为 15MB 轻量模型仅适合简单背景真人近景。"/>
+        <TextBlock x:Name="VideoFileLabel" Margin="0,10,0,4" TextWrapping="Wrap" Text="尚未选择视频文件（支持 MP4 / WebM / MOV / MKV / GIF）"/>
+        <TextBlock x:Name="VideoProbeLabel" Style="{StaticResource Minor}" Text="二次元/2D 游戏推荐 ISNet Anime 或 BEN2；装好 CUDA 后可用 BEN3 旗舰模型。"/>
        </StackPanel>
       </Border>
 
-      <Border Style="{StaticResource Sheet}" Padding="20" Margin="0,0,0,14">
+      <Border Style="{StaticResource Sheet}" Padding="18" Margin="0,0,0,12">
        <StackPanel>
-        <TextBlock Text="抠图与导出设置" Style="{StaticResource H2}" Margin="0,0,0,14"/>
+        <TextBlock Text="抠图与导出设置" Style="{StaticResource H2}" Margin="0,0,0,12"/>
         <Grid Margin="0,0,0,12">
-         <Grid.ColumnDefinitions><ColumnDefinition Width="95"/><ColumnDefinition/><ColumnDefinition Width="18"/><ColumnDefinition Width="95"/><ColumnDefinition/></Grid.ColumnDefinitions>
+         <Grid.ColumnDefinitions><ColumnDefinition Width="90"/><ColumnDefinition/><ColumnDefinition Width="18"/><ColumnDefinition Width="90"/><ColumnDefinition/></Grid.ColumnDefinitions>
          <TextBlock Text="抠图模型" VerticalAlignment="Center"/>
          <ComboBox x:Name="VideoModelPicker" Grid.Column="1" Padding="8,6" SelectionChanged="VideoModelChanged"/>
          <TextBlock Grid.Column="3" Text="导出格式" VerticalAlignment="Center"/>
@@ -140,7 +152,7 @@
          </ComboBox>
         </Grid>
         <Grid>
-         <Grid.ColumnDefinitions><ColumnDefinition Width="95"/><ColumnDefinition/><ColumnDefinition Width="18"/><ColumnDefinition Width="95"/><ColumnDefinition/></Grid.ColumnDefinitions>
+         <Grid.ColumnDefinitions><ColumnDefinition Width="90"/><ColumnDefinition/><ColumnDefinition Width="18"/><ColumnDefinition Width="90"/><ColumnDefinition/></Grid.ColumnDefinitions>
          <TextBlock Text="分辨率上限" VerticalAlignment="Center"/>
          <ComboBox x:Name="VideoHeightPicker" Grid.Column="1" Padding="8,6" SelectedIndex="1">
           <ComboBoxItem>保持原分辨率</ComboBoxItem>
@@ -158,9 +170,10 @@
        </StackPanel>
       </Border>
 
-      <Border Style="{StaticResource Sheet}" Padding="20">
+      <Border Style="{StaticResource Sheet}" Padding="18">
        <DockPanel>
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+         <Button x:Name="SendVideoToSpriteBtn" Content="送入序列帧工坊" Click="SendVideoToSprite" Margin="0,0,8,0" Visibility="Collapsed"/>
          <Button x:Name="RevealVideoBtn" Content="定位成品" Click="RevealVideoOutput" Margin="0,0,8,0" Visibility="Collapsed"/>
          <Button x:Name="RunVideoBtn" Content="🎬 开始视频抠图" Click="RunVideoCutout" Style="{StaticResource Main}" Padding="18,9"/>
         </StackPanel>
@@ -173,10 +186,391 @@
      </StackPanel>
     </ScrollViewer>
 
-    <!-- 模型管理 -->
+    <!-- 3. 2D 序列帧工坊（三步向导流：① 选片段与区域 → ② 抠图精修与删帧 → ③ 拼图预览与导出） -->
+    <Grid x:Name="SpritePage" Visibility="Collapsed">
+     <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="*"/>
+     </Grid.RowDefinitions>
+
+     <!-- 顶部三步导航条 -->
+     <Border Grid.Row="0" Style="{StaticResource Sheet}" Padding="12,8" Margin="0,0,0,12">
+      <DockPanel>
+       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+        <Button x:Name="SpritePickVideoBtn" Content="选择视频" Click="SpritePickVideo" Padding="10,6" FontSize="12" Margin="0,0,6,0"/>
+        <Button x:Name="SpritePickPngsBtn" Content="导入 PNG 序列" Click="SpritePickPngs" Padding="10,6" FontSize="12"/>
+       </StackPanel>
+       <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+        <Button x:Name="Step1Btn" Content="① 选片段与区域" Click="GoSpriteStep1" Padding="12,6" FontSize="12.5" FontWeight="SemiBold"/>
+        <TextBlock Text="→" VerticalAlignment="Center" Margin="8,0" Style="{StaticResource Minor}"/>
+        <Button x:Name="Step2Btn" Content="② 抠图精修与删帧" Click="GoSpriteStep2" Padding="12,6" FontSize="12.5" IsEnabled="False"/>
+        <TextBlock Text="→" VerticalAlignment="Center" Margin="8,0" Style="{StaticResource Minor}"/>
+        <Button x:Name="Step3Btn" Content="③ 拼图预览与导出" Click="GoSpriteStep3" Padding="12,6" FontSize="12.5" IsEnabled="False"/>
+        <TextBlock x:Name="SpriteSourceLabel" VerticalAlignment="Center" Margin="14,0,0,0" Style="{StaticResource Minor}" MaxWidth="220" TextTrimming="CharacterEllipsis"/>
+       </StackPanel>
+      </DockPanel>
+     </Border>
+
+     <!-- 步骤内容容器 -->
+     <Grid Grid.Row="1">
+
+      <!-- ==================== 步骤 ①：原视频预览、双把手选段、画面框选人物 ==================== -->
+      <Grid x:Name="SpriteStep1Grid">
+       <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*"/>
+        <ColumnDefinition Width="12"/>
+        <ColumnDefinition Width="292"/>
+       </Grid.ColumnDefinitions>
+
+       <!-- 左侧：超大原视频舞台 + 双把手区间轨道 -->
+       <Border Grid.Column="0" Style="{StaticResource Sheet}" Padding="12">
+        <DockPanel>
+         <!-- 顶栏：视频信息 + 自动框选 + 清除框选 -->
+         <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+          <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+           <Button x:Name="SpriteAutoRoiBtn" Content="✨ 自动框选" Click="SpriteAutoDetectRoi" Padding="9,4" FontSize="12" Margin="0,0,6,0" ToolTip="按背景色差或帧间运动自动框出整段动作的人物活动范围"/>
+           <Button x:Name="SpriteClearRoiBtn" Content="✕ 清除框选" Click="SpriteClearRoi" Padding="9,4" FontSize="12" Visibility="Collapsed"/>
+          </StackPanel>
+          <TextBlock x:Name="Step1StageMeta" VerticalAlignment="Center" Style="{StaticResource Minor}" Text="在视频画面上按住左键可框选人物区域（ROI），避开背景干扰"/>
+         </DockPanel>
+
+         <!-- 底栏：双把手可视化区间时间轴 + 首尾对齐 + 播放控制 -->
+         <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+          <!-- 自定义可拖拽双把手轨道 -->
+          <Grid Height="36" Margin="2,0">
+           <Canvas x:Name="RangeCanvas" Background="Transparent" Cursor="Hand"
+                   SizeChanged="RangeCanvasSizeChanged"
+                   MouseLeftButtonDown="RangeCanvasMouseDown"
+                   MouseMove="RangeCanvasMouseMove"
+                   MouseLeftButtonUp="RangeCanvasMouseUp"/>
+          </Grid>
+          <DockPanel Margin="0,4,0,0">
+           <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+            <CheckBox x:Name="Step1LoopGhostCheck" Content="首尾叠影" Click="Step1LoopGhostChanged" FontSize="11.5" Margin="0,0,8,0" ToolTip="半透明叠放起点帧，拖终点把手时肉眼对准首尾姿势"/>
+            <Button x:Name="SpriteAutoLoopBtn" Content="🔁 找循环点" Click="SpriteAutoFindLoop" Padding="8,4" FontSize="11.5" Margin="0,0,6,0" ToolTip="以当前起点为基准，自动寻找最自然衔接的循环终点"/>
+            <Button Content="[ 起点" Click="SpriteSetInPoint" Padding="7,4" FontSize="11.5" Margin="0,0,4,0" ToolTip="快捷键 ["/>
+            <Button Content="] 终点" Click="SpriteSetOutPoint" Padding="7,4" FontSize="11.5" Margin="0,0,4,0" ToolTip="快捷键 ]"/>
+            <Button Content="全段" Click="SpriteResetRange" Padding="7,4" FontSize="11.5"/>
+           </StackPanel>
+           <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+            <Button Content="◀" Click="SpritePrevFrame" Padding="8,4" Margin="0,0,5,0" ToolTip="上一帧 (←)"/>
+            <Button x:Name="Step1PlayBtn" Content="▶ 播放" Click="SpriteTogglePlay" Style="{StaticResource Main}" Padding="13,4" Margin="0,0,5,0" ToolTip="播放/暂停 (空格)"/>
+            <Button Content="▶" Click="SpriteNextFrame" Padding="8,4" Margin="0,0,10,0" ToolTip="下一帧 (→)"/>
+            <TextBlock x:Name="Step1TimeLabel" VerticalAlignment="Center" FontSize="12" Style="{StaticResource Minor}" Text="0.00s / 0.00s"/>
+           </StackPanel>
+          </DockPanel>
+         </StackPanel>
+
+         <!-- 原视频画布 -->
+         <Border x:Name="Step1StageBg" CornerRadius="10" Background="#141820" ClipToBounds="True" Cursor="Cross"
+                 SizeChanged="Step1StageSizeChanged"
+                 MouseLeftButtonDown="Step1StageMouseDown"
+                 MouseMove="Step1StageMouseMove"
+                 MouseLeftButtonUp="Step1StageMouseUp">
+          <Grid>
+           <Image x:Name="Step1VideoImage" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" Margin="10"/>
+           <!-- 首尾对齐半透明起点叠影 -->
+           <Image x:Name="Step1GhostImage" Stretch="Uniform" Opacity="0.36" RenderOptions.BitmapScalingMode="HighQuality" Margin="10" IsHitTestVisible="False" Visibility="Collapsed"/>
+           <Canvas x:Name="Step1RoiCanvas" IsHitTestVisible="False"/>
+           <!-- 空态大拖放引导 -->
+           <StackPanel x:Name="Step1EmptyHint" VerticalAlignment="Center" HorizontalAlignment="Center">
+            <Border Background="{DynamicResource AccentSoftBrush}" Padding="16" CornerRadius="26" HorizontalAlignment="Center">
+             <TextBlock FontFamily="Segoe MDL2 Assets" FontSize="26" Foreground="{DynamicResource AccentBrush}" Text="&#xE714;"/>
+            </Border>
+            <TextBlock Margin="0,14,0,6" FontWeight="SemiBold" FontSize="16" Text="把角色动作视频拖到这里" HorizontalAlignment="Center"/>
+            <TextBlock Style="{StaticResource Minor}" Margin="0,0,0,14" Text="支持 MP4 / WebM / MOV / GIF · 先直接预览挑出 1~2 秒循环段，再只抠那一段" HorizontalAlignment="Center"/>
+            <Button Content="打开本地视频" Click="SpritePickVideo" Style="{StaticResource Main}" Padding="18,9" HorizontalAlignment="Center"/>
+           </StackPanel>
+          </Grid>
+         </Border>
+        </DockPanel>
+       </Border>
+
+       <!-- 右侧：步骤 ① 极简参数（只放选段和抠图相关 4 项） -->
+       <Border Grid.Column="2" Style="{StaticResource Sheet}" Padding="16">
+        <DockPanel>
+         <Button x:Name="SpriteExtractBtn" DockPanel.Dock="Bottom" Content="✂️ 开始抠图 →" Click="SpriteExtractRun" Style="{StaticResource Main}" Padding="12,11" FontSize="13.5"/>
+
+         <StackPanel>
+          <TextBlock Text="第 1 步 · 抠图设置" FontWeight="SemiBold" FontSize="15" Margin="0,0,0,12"/>
+
+          <Border Background="{DynamicResource FieldBrush}" CornerRadius="10" Padding="12,10" Margin="0,0,0,14">
+           <StackPanel>
+            <TextBlock Text="当前选中片段" Style="{StaticResource Minor}" Margin="0,0,0,4"/>
+            <TextBlock x:Name="Step1SummaryRange" FontWeight="SemiBold" FontSize="13.5" Text="尚未载入视频"/>
+            <TextBlock x:Name="Step1SummaryRoi" Style="{StaticResource Minor}" Margin="0,4,0,0" Text="裁剪区域：全画面（可在画面拖动框选）"/>
+           </StackPanel>
+          </Border>
+
+          <TextBlock Text="抠图模型" Style="{StaticResource Minor}" Margin="0,0,0,5"/>
+          <ComboBox x:Name="SpriteModelPicker" Padding="8,6" FontSize="12.5" Margin="0,0,0,14"/>
+
+          <TextBlock Text="采样帧率（每秒抽几帧）" Style="{StaticResource Minor}" Margin="0,0,0,6"/>
+          <UniformGrid Columns="4" Margin="0,0,0,14">
+           <Button x:Name="FpsBtn12" Content="12" Click="PickExtractFps" Tag="12" Padding="0,7" FontSize="12" Margin="0,0,4,0"/>
+           <Button x:Name="FpsBtn15" Content="15" Click="PickExtractFps" Tag="15" Padding="0,7" FontSize="12" Margin="2,0,2,0"/>
+           <Button x:Name="FpsBtn24" Content="24" Click="PickExtractFps" Tag="24" Padding="0,7" FontSize="12" Margin="2,0,2,0"/>
+           <Button x:Name="FpsBtnSrc" Content="原帧" Click="PickExtractFps" Tag="0" Padding="0,7" FontSize="12" Margin="4,0,0,0"/>
+          </UniformGrid>
+
+          <CheckBox x:Name="SpriteSkipCutoutCheck" Content="源素材已透明（跳过 AI 抠图）" FontSize="12" Margin="0,0,0,10" ToolTip="导入已抠好的透明 WebM 或 PNG 序列时勾选"/>
+          <TextBlock Style="{StaticResource Minor}" LineHeight="19" Text="提示：拖动下方轨道的绿色左右把手即可精准截取单个动作循环，只抠选中段速度极快。"/>
+         </StackPanel>
+        </DockPanel>
+       </Border>
+      </Grid>
+
+      <!-- ==================== 步骤 ②：抠图精修、左右对比、删坏帧 ==================== -->
+      <Grid x:Name="SpriteStep2Grid" Visibility="Collapsed">
+       <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*"/>
+        <ColumnDefinition Width="12"/>
+        <ColumnDefinition Width="292"/>
+       </Grid.ColumnDefinitions>
+
+       <!-- 左侧：对比舞台 + 底部缩略图帧条 -->
+       <Grid Grid.Column="0">
+        <Grid.RowDefinitions>
+         <RowDefinition Height="*"/>
+         <RowDefinition Height="124"/>
+        </Grid.RowDefinitions>
+
+        <Border Grid.Row="0" Style="{StaticResource Sheet}" Padding="12" Margin="0,0,0,10">
+         <DockPanel>
+          <!-- 舞台顶栏：视图模式 + 底色色块 + 辅助 -->
+          <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+           <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+            <Button x:Name="BgChipChecker" Content="格" Click="PickStageBg" Tag="0" Width="26" Height="24" Padding="0" FontSize="11" Margin="0,0,4,0" ToolTip="透明棋盘格"/>
+            <Button x:Name="BgChipDark" Content="灰" Click="PickStageBg" Tag="1" Width="26" Height="24" Padding="0" FontSize="11" Margin="0,0,4,0" ToolTip="深灰底"/>
+            <Button x:Name="BgChipBlack" Content="黑" Click="PickStageBg" Tag="2" Width="26" Height="24" Padding="0" FontSize="11" Margin="0,0,4,0" ToolTip="纯黑底"/>
+            <Button x:Name="BgChipGreen" Content="绿" Click="PickStageBg" Tag="3" Width="26" Height="24" Padding="0" FontSize="11" Margin="0,0,10,0" ToolTip="绿幕底"/>
+            <Button x:Name="PickFootModeBtn" Content="📍 标脚底点" Click="TogglePickFootMode" Padding="9,4" FontSize="11.5" Margin="0,0,8,0" ToolTip="开启后在画面点击或拖动青色准星，精准标记角色脚底落点 (footX, footY)"/>
+            <CheckBox x:Name="SpriteGuidesCheck" Content="基准线" IsChecked="True" Click="SpritePreviewOptionChanged" FontSize="12" Margin="0,0,8,0"/>
+            <CheckBox x:Name="SpriteOnionCheck" Content="洋葱皮" IsChecked="False" Click="SpritePreviewOptionChanged" FontSize="12"/>
+           </StackPanel>
+           <Border Background="{DynamicResource FieldBrush}" CornerRadius="8" Padding="2" HorizontalAlignment="Left">
+            <StackPanel Orientation="Horizontal">
+             <Button x:Name="ViewCompareBtn" Content="左右对比" Click="PickStep2View" Tag="compare" Padding="11,4" FontSize="12"/>
+             <Button x:Name="ViewCutoutBtn" Content="透明效果" Click="PickStep2View" Tag="cutout" Padding="11,4" FontSize="12"/>
+             <Button x:Name="ViewOrigBtn" Content="原画面" Click="PickStep2View" Tag="orig" Padding="11,4" FontSize="12"/>
+            </StackPanel>
+           </Border>
+          </DockPanel>
+
+          <!-- 播放底栏 -->
+          <DockPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+           <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+            <TextBlock Text="播放" Style="{StaticResource Minor}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+            <Slider x:Name="SpritePlayFpsSlider" Width="88" Minimum="4" Maximum="30" Value="12" IsSnapToTickEnabled="True" TickFrequency="1" VerticalAlignment="Center" ValueChanged="SpritePlayFpsChanged"/>
+            <TextBlock x:Name="SpritePlayFpsLabel" Text="12 FPS" Width="46" Margin="6,0,0,0" FontSize="12" VerticalAlignment="Center"/>
+           </StackPanel>
+           <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+            <Button Content="◀" Click="SpritePrevFrame" Padding="8,4" Margin="0,0,5,0"/>
+            <Button x:Name="Step2PlayBtn" Content="▶ 播放" Click="SpriteTogglePlay" Style="{StaticResource Main}" Padding="13,4" Margin="0,0,5,0"/>
+            <Button Content="▶" Click="SpriteNextFrame" Padding="8,4" Margin="0,0,10,0"/>
+            <TextBlock x:Name="Step2FrameCounter" VerticalAlignment="Center" FontSize="12" Style="{StaticResource Minor}" Text="0 / 0"/>
+           </StackPanel>
+          </DockPanel>
+
+          <!-- 对比预览画布 -->
+          <Border x:Name="Step2StageBg" CornerRadius="10" Background="{StaticResource CheckerBrush}" ClipToBounds="True"
+                  SizeChanged="Step2StageSizeChanged"
+                  MouseLeftButtonDown="Step2StageMouseDown"
+                  MouseMove="Step2StageMouseMove"
+                  MouseLeftButtonUp="Step2StageMouseUp">
+           <Grid>
+            <Image x:Name="Step2OnionImage" Stretch="Uniform" Opacity="0.28" RenderOptions.BitmapScalingMode="NearestNeighbor" Margin="14"/>
+            <Image x:Name="Step2CutoutImage" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" Margin="14"/>
+            <Image x:Name="Step2OrigImage" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" Margin="14" Visibility="Collapsed"/>
+            <Canvas x:Name="Step2OverlayCanvas" IsHitTestVisible="False"/>
+            <Border x:Name="Step2CompareHint" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="10" Padding="8,4" CornerRadius="6" Background="#B0141820" IsHitTestVisible="False">
+             <TextBlock x:Name="Step2CompareHintText" Text="拖动中间分割线对比  ← 原画面 | 透明抠图 →" Foreground="#E8EDF5" FontSize="11.5"/>
+            </Border>
+           </Grid>
+          </Border>
+         </DockPanel>
+        </Border>
+
+        <!-- 底部序列帧缩略图条 -->
+        <Border Grid.Row="1" Style="{StaticResource Sheet}" Padding="10,8">
+         <DockPanel>
+          <DockPanel DockPanel.Dock="Top" Margin="0,0,0,4">
+           <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+            <CheckBox x:Name="SpritePingPongCheck" Content="往返回收(防后半崩坏)" Click="SpritePingPongChanged" FontSize="11.5" Margin="0,0,10,0" ToolTip="在最后一帧停顿并倒序接回首帧，适合施法/受击动作"/>
+            <Button Content="隔帧抽半" Click="SpriteThinHalf" Padding="8,2" FontSize="11.5" Margin="0,0,5,0"/>
+            <Button Content="全选" Click="SpriteSelectAll" Padding="8,2" FontSize="11.5"/>
+           </StackPanel>
+           <TextBlock x:Name="SpriteStripHint" VerticalAlignment="Center" Style="{StaticResource Minor}" Text="勾选保留需要的帧，取消勾选即可剔除坏帧"/>
+          </DockPanel>
+          <ScrollViewer x:Name="SpriteTimelineScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+           <StackPanel x:Name="SpriteTimelineStrip" Orientation="Horizontal"/>
+          </ScrollViewer>
+         </DockPanel>
+        </Border>
+       </Grid>
+
+       <!-- 右侧：步骤 ② 极简精修参数 -->
+       <Border Grid.Column="2" Style="{StaticResource Sheet}" Padding="16">
+        <DockPanel>
+         <Grid DockPanel.Dock="Bottom">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="8"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+          <Button Content="← 重选" Click="GoSpriteStep1" Padding="12,10"/>
+          <Button Grid.Column="2" Content="下一步：预览拼图 →" Click="GoSpriteStep3" Style="{StaticResource Main}" Padding="10,10"/>
+         </Grid>
+
+         <StackPanel>
+          <TextBlock Text="第 2 步 · 精修与对齐" FontWeight="SemiBold" FontSize="15" Margin="0,0,0,14"/>
+
+          <TextBlock Text="角色对齐方式" Style="{StaticResource Minor}" Margin="0,0,0,6"/>
+          <Button x:Name="AlignMotionBtn" Click="PickSpriteAlign" Tag="motion" HorizontalContentAlignment="Left" Padding="11,9" Margin="0,0,0,7">
+           <StackPanel>
+            <TextBlock Text="保持相对位移（推荐）" FontWeight="SemiBold" FontSize="12.5"/>
+            <TextBlock Text="长武器挥击、跳跃、非人形不拉偏" FontSize="11" Opacity="0.82" Margin="0,2,0,0"/>
+           </StackPanel>
+          </Button>
+          <Button x:Name="AlignFootBtn" Click="PickSpriteAlign" Tag="foot" HorizontalContentAlignment="Left" Padding="11,9" Margin="0,0,0,14">
+           <StackPanel>
+            <TextBlock Text="脚底居中对齐" FontWeight="SemiBold" FontSize="12.5"/>
+            <TextBlock Text="消除 AI 视频左右漂移 · 跑/走/待机" FontSize="11" Opacity="0.82" Margin="0,2,0,0"/>
+           </StackPanel>
+          </Button>
+
+          <DockPanel Margin="0,0,0,6">
+           <TextBlock x:Name="SpriteAlphaLabel" DockPanel.Dock="Right" Text="12" FontSize="12" Width="28" TextAlignment="Right"/>
+           <TextBlock Text="透明去噪阈值" Style="{StaticResource Minor}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+           <Slider x:Name="SpriteAlphaSlider" Minimum="0" Maximum="80" Value="12" IsSnapToTickEnabled="True" TickFrequency="2" ValueChanged="SpriteProcessParamChanged"/>
+          </DockPanel>
+          <DockPanel Margin="0,0,0,6">
+           <TextBlock x:Name="SpriteErodeLabel" DockPanel.Dock="Right" Text="1px" FontSize="12" Width="28" TextAlignment="Right"/>
+           <TextBlock Text="边缘收缩去边" Style="{StaticResource Minor}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+           <Slider x:Name="SpriteErodeSlider" Minimum="0" Maximum="3" Value="1" IsSnapToTickEnabled="True" TickFrequency="1" ValueChanged="SpriteProcessParamChanged" ToolTip="向内收缩 1~3px，彻底消除绿幕/H.264 压缩残留边"/>
+          </DockPanel>
+          <CheckBox x:Name="SpriteDefringeCheck" Content="边缘去绿溢色与杂边（不伤内部绿色）" IsChecked="True" Click="SpriteProcessParamChanged" FontSize="12" Margin="0,0,0,12"/>
+
+          <DockPanel Margin="0,0,0,12">
+           <TextBlock x:Name="SpritePadLabel" DockPanel.Dock="Right" Text="12px" FontSize="12" Width="36" TextAlignment="Right"/>
+           <TextBlock Text="安全留白边距" Style="{StaticResource Minor}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+           <Slider x:Name="SpritePadSlider" Minimum="0" Maximum="32" Value="12" IsSnapToTickEnabled="True" TickFrequency="2" ValueChanged="SpriteProcessParamChanged"/>
+          </DockPanel>
+
+          <Border Background="{DynamicResource FieldBrush}" CornerRadius="9" Padding="10,8" Margin="0,0,0,12">
+           <DockPanel>
+            <Button x:Name="ResetFootBtn" DockPanel.Dock="Right" Content="重置" Click="ResetCustomFoot" Padding="7,3" FontSize="11" Visibility="Collapsed"/>
+            <StackPanel VerticalAlignment="Center">
+             <TextBlock Text="脚底落点 (footX, footY)" Style="{StaticResource Minor}" FontSize="11"/>
+             <TextBlock x:Name="Step2FootCoordLabel" FontWeight="SemiBold" FontSize="12" Margin="0,2,0,0" Text="自动居中（可点「标脚底点」微调）"/>
+            </StackPanel>
+           </DockPanel>
+          </Border>
+
+          <TextBlock Style="{StaticResource Minor}" LineHeight="19" Text="调好边缘、脚底点并剔除坏帧后，进入第 3 步预览整张雪碧图并直出 DollGame。"/>
+         </StackPanel>
+        </DockPanel>
+       </Border>
+      </Grid>
+
+      <!-- ==================== 步骤 ③：整张雪碧图实时预览与一键导出 ==================== -->
+      <Grid x:Name="SpriteStep3Grid" Visibility="Collapsed">
+       <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*"/>
+        <ColumnDefinition Width="12"/>
+        <ColumnDefinition Width="304"/>
+       </Grid.ColumnDefinitions>
+
+       <!-- 左侧：整张雪碧图网格实景预览 + 右下角实时动图小窗 -->
+       <Border Grid.Column="0" Style="{StaticResource Sheet}" Padding="12">
+        <DockPanel>
+         <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+          <TextBlock x:Name="Step3SheetHeaderMeta" DockPanel.Dock="Right" VerticalAlignment="Center" Style="{StaticResource Minor}"/>
+          <TextBlock Text="整张雪碧图（Sprite Sheet）实时排版预览" FontWeight="SemiBold" FontSize="13.5" VerticalAlignment="Center"/>
+         </DockPanel>
+
+         <Border CornerRadius="10" Background="{StaticResource CheckerBrush}" ClipToBounds="True">
+          <Grid>
+           <Image x:Name="Step3SheetPreviewImage" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" Margin="12"/>
+           <!-- 右下角实时循环动图小窗 -->
+           <Border Width="148" Height="148" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="12"
+                   CornerRadius="10" Background="#CC161B24" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1.5" Padding="6">
+            <DockPanel>
+             <TextBlock x:Name="Step3MiniMeta" DockPanel.Dock="Bottom" Text="实时循环预览" FontSize="10.5" Foreground="#C8D2E0" HorizontalAlignment="Center" Margin="0,3,0,0"/>
+             <Image x:Name="Step3MiniLoopImage" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+            </DockPanel>
+           </Border>
+          </Grid>
+         </Border>
+        </DockPanel>
+       </Border>
+
+       <!-- 右侧：步骤 ③ 导出设置 -->
+       <Border Grid.Column="2" Style="{StaticResource Sheet}" Padding="16">
+        <DockPanel>
+         <StackPanel DockPanel.Dock="Bottom">
+          <Button x:Name="SpriteExportDollGameBtn" Content="🎮 导出 DollGame 图集 + JSON" Click="SpriteExportDollGame" Style="{StaticResource Main}" Padding="10,10" Margin="0,0,0,8"/>
+          <UniformGrid Columns="3" Margin="0,0,0,8">
+           <Button x:Name="SpriteExportPhaserBtn" Content="Phaser图集" Click="SpriteExportPhaser" Padding="4,7" FontSize="11.5" Margin="0,0,3,0"/>
+           <Button x:Name="SpriteExportPngBtn" Content="PNG序列" Click="SpriteExportPngs" Padding="4,7" FontSize="11.5" Margin="2,0,2,0"/>
+           <Button x:Name="SpriteCopyCodeBtn" Content="复制代码" Click="SpriteCopyPhaserCode" Padding="4,7" FontSize="11.5" Margin="3,0,0,0"/>
+          </UniformGrid>
+          <Button Content="← 返回第 2 步精修" Click="GoSpriteStep2" Padding="8,7" FontSize="12"/>
+         </StackPanel>
+
+         <StackPanel>
+          <TextBlock Text="第 3 步 · 排版与导出" FontWeight="SemiBold" FontSize="15" Margin="0,0,0,12"/>
+
+          <DockPanel Margin="0,0,0,4">
+           <CheckBox x:Name="SpriteLoopCheck" DockPanel.Dock="Right" Content="循环" IsChecked="True" FontSize="12"/>
+           <TextBlock Text="动作预设" Style="{StaticResource Minor}" VerticalAlignment="Center"/>
+          </DockPanel>
+          <ComboBox x:Name="SpriteActionPresetPicker" Padding="7,5" FontSize="12" SelectedIndex="0" SelectionChanged="SpriteActionPresetChanged" Margin="0,0,0,8">
+           <ComboBoxItem>idle · 战斗待机 (循环)</ComboBoxItem>
+           <ComboBoxItem>run · 跑动 (循环)</ComboBoxItem>
+           <ComboBoxItem>attack · 普攻 (单次)</ComboBoxItem>
+           <ComboBoxItem>skill · 施法 (单次)</ComboBoxItem>
+           <ComboBoxItem>hit · 受击 (单次)</ComboBoxItem>
+           <ComboBoxItem>victory · 胜利 (单次)</ComboBoxItem>
+           <ComboBoxItem>defeat · 倒地 (单次)</ComboBoxItem>
+           <ComboBoxItem>自定义动作</ComboBoxItem>
+          </ComboBox>
+
+          <TextBlock Text="动作文件名 / key" Style="{StaticResource Minor}" Margin="0,0,0,4"/>
+          <TextBox x:Name="SpriteAnimKeyBox" Padding="7,5" FontSize="12" Text="idle" Margin="0,0,0,10"/>
+
+          <TextBlock Text="单帧画布尺寸（支持任意非方形）" Style="{StaticResource Minor}" Margin="0,0,0,4"/>
+          <ComboBox x:Name="SpriteCanvasPicker" Padding="7,5" FontSize="12" SelectedIndex="0" SelectionChanged="SpriteProcessParamChanged" Margin="0,0,0,10">
+           <ComboBoxItem>自动紧裁 · 长边 ≤ 768px（推荐）</ComboBoxItem>
+           <ComboBoxItem>自动紧裁 · 长边 ≤ 512px（轻量）</ComboBoxItem>
+           <ComboBoxItem>自动紧裁 · 原尺寸不缩放</ComboBoxItem>
+           <ComboBoxItem>672 × 448（剑士宽幅）</ComboBoxItem>
+           <ComboBoxItem>800 × 576（长武器宽幅）</ComboBoxItem>
+           <ComboBoxItem>512 × 512（方形）</ComboBoxItem>
+          </ComboBox>
+
+          <TextBlock Text="网格列数（cols）" Style="{StaticResource Minor}" Margin="0,0,0,5"/>
+          <UniformGrid Columns="5" Margin="0,0,0,12">
+           <Button x:Name="ColsBtnAuto" Content="自动" Click="PickGridCols" Tag="0" Padding="0,6" FontSize="11.5" Margin="0,0,3,0"/>
+           <Button x:Name="ColsBtn4" Content="4列" Click="PickGridCols" Tag="4" Padding="0,6" FontSize="11.5" Margin="2,0,2,0"/>
+           <Button x:Name="ColsBtn5" Content="5列" Click="PickGridCols" Tag="5" Padding="0,6" FontSize="11.5" Margin="2,0,2,0"/>
+           <Button x:Name="ColsBtn6" Content="6列" Click="PickGridCols" Tag="6" Padding="0,6" FontSize="11.5" Margin="2,0,2,0"/>
+           <Button x:Name="ColsBtn8" Content="8列" Click="PickGridCols" Tag="8" Padding="0,6" FontSize="11.5" Margin="3,0,0,0"/>
+          </UniformGrid>
+
+          <!-- 实时规格与 4096 体检卡 -->
+          <Border Background="{DynamicResource FieldBrush}" CornerRadius="9" Padding="10,8">
+           <TextBlock x:Name="SpriteSheetSizeLabel" Style="{StaticResource Minor}" FontSize="11.5" LineHeight="18" Text="图集体检：进入第 3 步后自动生成"/>
+          </Border>
+         </StackPanel>
+        </DockPanel>
+       </Border>
+      </Grid>
+
+     </Grid>
+    </Grid>
+
+    <!-- 4. 模型与环境 -->
     <ScrollViewer x:Name="ModelsPage" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
      <StackPanel>
-      <TextBlock Style="{StaticResource Minor}" Margin="2,0,2,12" LineHeight="21" Text="三个开源 ONNX 模型均按需下载到本机，支持 Windows DirectML 显卡加速（无独显自动回退 CPU）。建议二次元插画用 ISNet Anime，真人/通用物体用 RMBG-1.4，复杂发丝薄纱用 BiRefNet。"/>
+      <TextBlock Style="{StaticResource Minor}" Margin="2,0,2,12" LineHeight="21" Text="开源 ONNX 模型均按需下载到本机，支持 NVIDIA CUDA 与 Windows DirectML 显卡加速（无独显自动回退 CPU）。建议二次元插画用 ISNet Anime，真人/通用物体用 RMBG-1.4，复杂发丝薄纱用 BEN2 / BEN3 / BiRefNet。"/>
+      <StackPanel x:Name="EnvCardHost"/>
       <StackPanel x:Name="ModelCards"/>
      </StackPanel>
     </ScrollViewer>

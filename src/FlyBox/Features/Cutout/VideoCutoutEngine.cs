@@ -94,8 +94,11 @@ internal static class VideoCutoutEngine
         outH = Math.Max(16, outH & ~1);
 
         int estFrames = probe.DurationSeconds > 0 ? Math.Max(1, (int)Math.Ceiling(probe.DurationSeconds * fps)) : 0;
-        var (session, provider) = engine.GetSession(model, msg => progress?.Report((0, msg)));
         bool isRvm = model.Id == "rvm-mobilenetv3";
+        var (session, provider) = engine.GetSession(
+            model,
+            msg => progress?.Report((0, msg)),
+            allowCpuFallback: isRvm || engine.ForceCpu);
 
         // 1. 启动解码 FFmpeg (raw rgb24 -> stdout)
         var decInfo = new ProcessStartInfo(ffmpeg)
@@ -142,7 +145,7 @@ internal static class VideoCutoutEngine
         encInfo.ArgumentList.Add("-r");
         encInfo.ArgumentList.Add(fps.ToString("0.###", CultureInfo.InvariantCulture));
         encInfo.ArgumentList.Add("-threads");
-        encInfo.ArgumentList.Add("2");
+        encInfo.ArgumentList.Add(Math.Clamp(Environment.ProcessorCount / 2, 2, 8).ToString(CultureInfo.InvariantCulture));
         encInfo.ArgumentList.Add("-i");
         encInfo.ArgumentList.Add("pipe:0");
 
@@ -164,7 +167,7 @@ internal static class VideoCutoutEngine
                 encInfo.ArgumentList.Add("-crf"); encInfo.ArgumentList.Add("20");
                 encInfo.ArgumentList.Add("-b:v"); encInfo.ArgumentList.Add("0");
                 encInfo.ArgumentList.Add("-deadline"); encInfo.ArgumentList.Add("good");
-                encInfo.ArgumentList.Add("-cpu-used"); encInfo.ArgumentList.Add("2");
+                encInfo.ArgumentList.Add("-cpu-used"); encInfo.ArgumentList.Add("4");
                 encInfo.ArgumentList.Add("-auto-alt-ref"); encInfo.ArgumentList.Add("0");
                 encInfo.ArgumentList.Add("-c:a"); encInfo.ArgumentList.Add("libopus");
                 break;
