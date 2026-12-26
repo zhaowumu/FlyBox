@@ -14,9 +14,15 @@ internal sealed record CivitaiImageRecord(
     string NsfwLevel,
     string MediaType,
     string CreatedAt,
-    string? Prompt = null);
+    string? Prompt = null,
+    long PostId = 0,
+    int BrowsingLevel = 0,
+    int Width = 0,
+    int Height = 0,
+    string BaseModel = "");
 
 internal sealed record DbCreatorSummary(int FileCount, int TotalCount, int IgnoredCount, string? LastSyncAt);
+internal sealed record MediaTagEntry(string Name, string Source, double Confidence);
 
 internal sealed class CivitaiDb
 {
@@ -87,6 +93,16 @@ internal sealed class CivitaiDb
         return conn;
     }
 
+    internal static int InferBrowsingLevel(string? nsfwLevel) => (nsfwLevel ?? "").Trim().ToLowerInvariant() switch
+    {
+        "none" or "normal" or "pg" => 1,
+        "soft" or "pg13" or "pg-13" => 2,
+        "mature" or "r" => 4,
+        "x" => 8,
+        "xxx" => 16,
+        _ => 1
+    };
+
     void Initialize()
     {
         using var conn = Open();
@@ -105,10 +121,15 @@ internal sealed class CivitaiDb
             CREATE TABLE IF NOT EXISTS media (
                 id TEXT PRIMARY KEY,
                 creator TEXT NOT NULL COLLATE NOCASE,
+                post_id INTEGER DEFAULT 0,
                 url TEXT DEFAULT '',
                 local_path TEXT,
                 nsfw_level TEXT DEFAULT 'Normal',
+                browsing_level INTEGER DEFAULT 0,
                 media_type TEXT DEFAULT 'image',
+                width INTEGER DEFAULT 0,
+                height INTEGER DEFAULT 0,
+                base_model TEXT DEFAULT '',
                 created_at TEXT DEFAULT '',
                 rating INTEGER DEFAULT 0,
                 ignored INTEGER DEFAULT 0,
@@ -128,6 +149,8 @@ internal sealed class CivitaiDb
             CREATE TABLE IF NOT EXISTS media_tags (
                 media_id TEXT NOT NULL,
                 tag_id INTEGER NOT NULL,
+                source TEXT DEFAULT 'user',
+                confidence REAL DEFAULT 1.0,
                 PRIMARY KEY (media_id, tag_id)
             );
 
@@ -163,16 +186,89 @@ internal sealed class CivitaiDb
             """;
         cmd.ExecuteNonQuery();
 
-        using var verCmd = conn.CreateCommand();
-        verCmd.CommandText = "PRAGMA user_version;";
-        int version = Convert.ToInt32(verCmd.ExecuteScalar());
+        int version = GetUserVersion(conn);
         if (version < 2)
         {
             MigratePathsToRelative(conn);
-            using var setVer = conn.CreateCommand();
-            setVer.CommandText = "PRAGMA user_version = 2;";
-            setVer.ExecuteNonQuery();
+            SetUserVersion(conn, 2);
+            version = 2;
         }
+        if (version < 3)
+        {
+            MigrateSchemaV3(conn);
+            SetUserVersion(conn, 3);
+        }
+    }
+
+    static int GetUserVersion(SqliteConnection conn)
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "PRAGMA user_version;";
+        return Convert.ToInt32(cmd.ExecuteScalar());
+    }
+
+    static void SetUserVersion(SqliteConnection conn, int version)
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = $"PRAGMA user_version = {version};";
+        cmd.ExecuteNonQuery();
+    }
+
+    static HashSet<string> GetTableColumns(SqliteConnection conn, string table)
+    {
+        HashSet<string> cols = new(StringComparer.OrdinalIgnoreCase);
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = $"PRAGMA table_info({table});";
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read()) cols.Add(reader.GetString(1));
+        return cols;
+    }
+
+    static void EnsureColumn(SqliteConnection conn, HashSet<string> existing, string table, string column, string definition)
+    {
+        if (existing.Contains(column)) return;
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = $"ALTER TABLE {table} ADD COLUMN {column} {definition};";
+        cmd.ExecuteNonQuery();
+        existing.Add(column);
+    }
+
+    static void MigrateSchemaV3(SqliteConnection conn)
+    {
+        var mediaCols = GetTableColumns(conn, "media");
+        EnsureColumn(conn, mediaCols, "media", "post_id", "INTEGER DEFAULT 0");
+        EnsureColumn(conn, mediaCols, "media", "browsing_level", "INTEGER DEFAULT 0");
+        EnsureColumn(conn, mediaCols, "media", "width", "INTEGER DEFAULT 0");
+        EnsureColumn(conn, mediaCols, "media", "height", "INTEGER DEFAULT 0");
+        EnsureColumn(conn, mediaCols, "media", "base_model", "TEXT DEFAULT ''");
+
+        var tagCols = GetTableColumns(conn, "media_tags");
+        EnsureColumn(conn, tagCols, "media_tags", "source", "TEXT DEFAULT 'user'");
+        EnsureColumn(conn, tagCols, "media_tags", "confidence", "REAL DEFAULT 1.0");
+
+        using var tx = conn.BeginTransaction();
+        using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = """
+            CREATE INDEX IF NOT EXISTS idx_media_post ON media(post_id);
+            CREATE INDEX IF NOT EXISTS idx_media_browsing ON media(browsing_level);
+            CREATE INDEX IF NOT EXISTS idx_media_base_model ON media(base_model);
+            CREATE INDEX IF NOT EXISTS idx_media_tags_tag ON media_tags(tag_id);
+
+            UPDATE media
+            SET browsing_level = CASE LOWER(COALESCE(nsfw_level, ''))
+                WHEN 'none'   THEN 1
+                WHEN 'normal' THEN 1
+                WHEN 'soft'   THEN 2
+                WHEN 'mature' THEN 4
+                WHEN 'x'      THEN 8
+                WHEN 'xxx'    THEN 16
+                ELSE 1
+            END
+            WHERE browsing_level IS NULL OR browsing_level = 0;
+            """;
+        cmd.ExecuteNonQuery();
+        tx.Commit();
     }
 
     void MigratePathsToRelative(SqliteConnection conn)
@@ -262,19 +358,29 @@ internal sealed class CivitaiDb
         using var upsertMedia = conn.CreateCommand();
         upsertMedia.Transaction = tx;
         upsertMedia.CommandText = """
-            INSERT INTO media (id, creator, url, local_path, nsfw_level, media_type, created_at)
-            VALUES ($id, $creator, $url, $path, $nsfw, $type, $created)
+            INSERT INTO media (id, creator, post_id, url, local_path, nsfw_level, browsing_level, media_type, width, height, base_model, created_at)
+            VALUES ($id, $creator, $postId, $url, $path, $nsfw, $browsing, $type, $w, $h, $baseModel, $created)
             ON CONFLICT(id) DO UPDATE SET
+                post_id = CASE WHEN excluded.post_id > 0 THEN excluded.post_id ELSE media.post_id END,
                 url = CASE WHEN excluded.url <> '' THEN excluded.url ELSE media.url END,
                 local_path = COALESCE(excluded.local_path, media.local_path),
-                nsfw_level = CASE WHEN excluded.nsfw_level <> '' THEN excluded.nsfw_level ELSE media.nsfw_level END;
+                nsfw_level = CASE WHEN excluded.nsfw_level <> '' THEN excluded.nsfw_level ELSE media.nsfw_level END,
+                browsing_level = CASE WHEN excluded.browsing_level > 0 THEN excluded.browsing_level ELSE media.browsing_level END,
+                width = CASE WHEN excluded.width > 0 THEN excluded.width ELSE media.width END,
+                height = CASE WHEN excluded.height > 0 THEN excluded.height ELSE media.height END,
+                base_model = CASE WHEN excluded.base_model <> '' THEN excluded.base_model ELSE media.base_model END;
             """;
         var pId = upsertMedia.Parameters.Add("$id", SqliteType.Text);
         var pCreator = upsertMedia.Parameters.Add("$creator", SqliteType.Text);
+        var pPostId = upsertMedia.Parameters.Add("$postId", SqliteType.Integer);
         var pUrl = upsertMedia.Parameters.Add("$url", SqliteType.Text);
         var pPath = upsertMedia.Parameters.Add("$path", SqliteType.Text);
         var pNsfw = upsertMedia.Parameters.Add("$nsfw", SqliteType.Text);
+        var pBrowsing = upsertMedia.Parameters.Add("$browsing", SqliteType.Integer);
         var pType = upsertMedia.Parameters.Add("$type", SqliteType.Text);
+        var pW = upsertMedia.Parameters.Add("$w", SqliteType.Integer);
+        var pH = upsertMedia.Parameters.Add("$h", SqliteType.Integer);
+        var pBaseModel = upsertMedia.Parameters.Add("$baseModel", SqliteType.Text);
         var pCreated = upsertMedia.Parameters.Add("$created", SqliteType.Text);
 
         foreach (var dir in Directory.EnumerateDirectories(dataFolder))
@@ -325,16 +431,26 @@ internal sealed class CivitaiDb
                             if (string.IsNullOrWhiteSpace(id)) continue;
                             string url = item.TryGetProperty("url", out var uEl) ? uEl.GetString() ?? "" : "";
                             string nsfw = item.TryGetProperty("nsfwLevel", out var nEl) ? nEl.ToString() : "Normal";
+                            int browsing = item.TryGetProperty("browsingLevel", out var bEl) && bEl.TryGetInt32(out int bv) ? bv : InferBrowsingLevel(nsfw);
+                            long postId = item.TryGetProperty("postId", out var pidEl) && pidEl.TryGetInt64(out long pv) ? pv : 0;
+                            int w = item.TryGetProperty("width", out var wEl) && wEl.TryGetInt32(out int wv) ? wv : 0;
+                            int h = item.TryGetProperty("height", out var hEl) && hEl.TryGetInt32(out int hv) ? hv : 0;
+                            string baseModel = item.TryGetProperty("baseModel", out var bmEl) && bmEl.ValueKind == JsonValueKind.String ? bmEl.GetString() ?? "" : "";
                             string type = item.TryGetProperty("type", out var tEl) ? tEl.GetString() ?? "image" : "image";
                             string created = item.TryGetProperty("createdAt", out var cEl) ? cEl.GetString() ?? "" : "";
                             localMap.TryGetValue(id, out var found);
 
                             pId.Value = id;
                             pCreator.Value = username;
+                            pPostId.Value = postId;
                             pUrl.Value = url;
                             pPath.Value = (object?)found.Path ?? DBNull.Value;
                             pNsfw.Value = string.IsNullOrWhiteSpace(nsfw) ? "Normal" : nsfw;
+                            pBrowsing.Value = browsing;
                             pType.Value = string.IsNullOrWhiteSpace(type) ? "image" : type;
+                            pW.Value = w;
+                            pH.Value = h;
+                            pBaseModel.Value = baseModel;
                             pCreated.Value = created;
                             upsertMedia.ExecuteNonQuery();
                             importedIds.Add(id);
@@ -351,10 +467,15 @@ internal sealed class CivitaiDb
                 if (importedIds.Contains(id)) continue;
                 pId.Value = id;
                 pCreator.Value = username;
+                pPostId.Value = 0;
                 pUrl.Value = "";
                 pPath.Value = info.Path;
                 pNsfw.Value = info.Nsfw;
+                pBrowsing.Value = InferBrowsingLevel(info.Nsfw);
                 pType.Value = info.Type;
+                pW.Value = 0;
+                pH.Value = 0;
+                pBaseModel.Value = "";
                 pCreated.Value = "";
                 upsertMedia.ExecuteNonQuery();
                 recordCount++;
@@ -438,7 +559,7 @@ internal sealed class CivitaiDb
         using var conn = Open();
         using var cmd = conn.CreateCommand();
         cmd.CommandText = """
-            SELECT id, creator, url, nsfw_level, media_type, created_at, prompt
+            SELECT id, creator, url, nsfw_level, media_type, created_at, prompt, post_id, browsing_level, width, height, base_model
             FROM media
             WHERE creator = $c
               AND ignored = 0
@@ -456,7 +577,12 @@ internal sealed class CivitaiDb
                 reader.IsDBNull(3) ? "Normal" : reader.GetString(3),
                 reader.IsDBNull(4) ? "image" : reader.GetString(4),
                 reader.IsDBNull(5) ? "" : reader.GetString(5),
-                reader.IsDBNull(6) ? null : reader.GetString(6)));
+                reader.IsDBNull(6) ? null : reader.GetString(6),
+                reader.IsDBNull(7) ? 0 : reader.GetInt64(7),
+                reader.IsDBNull(8) ? 0 : reader.GetInt32(8),
+                reader.IsDBNull(9) ? 0 : reader.GetInt32(9),
+                reader.IsDBNull(10) ? 0 : reader.GetInt32(10),
+                reader.IsDBNull(11) ? "" : reader.GetString(11)));
         }
         return list;
     }
@@ -476,34 +602,116 @@ internal sealed class CivitaiDb
         using var cmd = conn.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = """
-            INSERT INTO media (id, creator, url, nsfw_level, media_type, created_at, prompt)
-            VALUES ($id, $creator, $url, $nsfw, $type, $created, $prompt)
+            INSERT INTO media (id, creator, post_id, url, nsfw_level, browsing_level, media_type, width, height, base_model, created_at, prompt)
+            VALUES ($id, $creator, $postId, $url, $nsfw, $browsing, $type, $w, $h, $baseModel, $created, $prompt)
             ON CONFLICT(id) DO UPDATE SET
+                post_id = CASE WHEN excluded.post_id > 0 THEN excluded.post_id ELSE media.post_id END,
                 url = CASE WHEN excluded.url <> '' THEN excluded.url ELSE media.url END,
                 nsfw_level = CASE WHEN excluded.nsfw_level <> '' THEN excluded.nsfw_level ELSE media.nsfw_level END,
+                browsing_level = CASE WHEN excluded.browsing_level > 0 THEN excluded.browsing_level ELSE media.browsing_level END,
+                width = CASE WHEN excluded.width > 0 THEN excluded.width ELSE media.width END,
+                height = CASE WHEN excluded.height > 0 THEN excluded.height ELSE media.height END,
+                base_model = CASE WHEN excluded.base_model <> '' THEN excluded.base_model ELSE media.base_model END,
                 prompt = COALESCE(excluded.prompt, media.prompt);
             """;
         var pId = cmd.Parameters.Add("$id", SqliteType.Text);
         var pCreator = cmd.Parameters.Add("$creator", SqliteType.Text);
+        var pPostId = cmd.Parameters.Add("$postId", SqliteType.Integer);
         var pUrl = cmd.Parameters.Add("$url", SqliteType.Text);
         var pNsfw = cmd.Parameters.Add("$nsfw", SqliteType.Text);
+        var pBrowsing = cmd.Parameters.Add("$browsing", SqliteType.Integer);
         var pType = cmd.Parameters.Add("$type", SqliteType.Text);
+        var pW = cmd.Parameters.Add("$w", SqliteType.Integer);
+        var pH = cmd.Parameters.Add("$h", SqliteType.Integer);
+        var pBaseModel = cmd.Parameters.Add("$baseModel", SqliteType.Text);
         var pCreated = cmd.Parameters.Add("$created", SqliteType.Text);
         var pPrompt = cmd.Parameters.Add("$prompt", SqliteType.Text);
 
         foreach (var item in items)
         {
+            string nsfw = string.IsNullOrWhiteSpace(item.NsfwLevel) ? "Normal" : item.NsfwLevel;
             pId.Value = item.Id;
             pCreator.Value = creator;
+            pPostId.Value = item.PostId;
             pUrl.Value = item.Url;
-            pNsfw.Value = string.IsNullOrWhiteSpace(item.NsfwLevel) ? "Normal" : item.NsfwLevel;
+            pNsfw.Value = nsfw;
+            pBrowsing.Value = item.BrowsingLevel > 0 ? item.BrowsingLevel : InferBrowsingLevel(nsfw);
             pType.Value = string.IsNullOrWhiteSpace(item.MediaType) ? "image" : item.MediaType;
+            pW.Value = item.Width;
+            pH.Value = item.Height;
+            pBaseModel.Value = item.BaseModel ?? "";
             pCreated.Value = item.CreatedAt;
             pPrompt.Value = (object?)item.Prompt ?? DBNull.Value;
             inserted += cmd.ExecuteNonQuery();
         }
         tx.Commit();
         return inserted;
+    }
+
+    public void UpsertMediaTags(string mediaId, IEnumerable<(string Name, double Confidence)> tags, string source = "user", bool replaceSource = false)
+    {
+        using var conn = Open();
+        using var tx = conn.BeginTransaction();
+
+        if (replaceSource)
+        {
+            using var clear = conn.CreateCommand();
+            clear.Transaction = tx;
+            clear.CommandText = "DELETE FROM media_tags WHERE media_id = $mid AND source = $src;";
+            clear.Parameters.AddWithValue("$mid", mediaId);
+            clear.Parameters.AddWithValue("$src", source);
+            clear.ExecuteNonQuery();
+        }
+
+        using var insertTag = conn.CreateCommand();
+        insertTag.Transaction = tx;
+        insertTag.CommandText = "INSERT OR IGNORE INTO tags (name) VALUES ($name);";
+        var pTagName = insertTag.Parameters.Add("$name", SqliteType.Text);
+
+        using var link = conn.CreateCommand();
+        link.Transaction = tx;
+        link.CommandText = """
+            INSERT INTO media_tags (media_id, tag_id, source, confidence)
+            SELECT $mid, id, $src, $conf FROM tags WHERE name = $name
+            ON CONFLICT(media_id, tag_id) DO UPDATE SET
+                source = CASE WHEN media_tags.source = 'user' THEN 'user' ELSE excluded.source END,
+                confidence = CASE WHEN media_tags.source = 'user' THEN media_tags.confidence ELSE excluded.confidence END;
+            """;
+        link.Parameters.AddWithValue("$mid", mediaId);
+        link.Parameters.AddWithValue("$src", source);
+        var pLinkName = link.Parameters.Add("$name", SqliteType.Text);
+        var pConf = link.Parameters.Add("$conf", SqliteType.Real);
+
+        foreach (var (rawName, conf) in tags)
+        {
+            string name = rawName.Trim();
+            if (name.Length == 0) continue;
+            pTagName.Value = name;
+            insertTag.ExecuteNonQuery();
+            pLinkName.Value = name;
+            pConf.Value = conf;
+            link.ExecuteNonQuery();
+        }
+        tx.Commit();
+    }
+
+    public List<MediaTagEntry> GetMediaTags(string mediaId)
+    {
+        List<MediaTagEntry> list = [];
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT t.name, mt.source, mt.confidence
+            FROM media_tags mt
+            JOIN tags t ON t.id = mt.tag_id
+            WHERE mt.media_id = $mid
+            ORDER BY CASE WHEN mt.source = 'user' THEN 0 ELSE 1 END, mt.confidence DESC, t.name ASC;
+            """;
+        cmd.Parameters.AddWithValue("$mid", mediaId);
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+            list.Add(new(reader.GetString(0), reader.IsDBNull(1) ? "user" : reader.GetString(1), reader.IsDBNull(2) ? 1.0 : reader.GetDouble(2)));
+        return list;
     }
 
     public void MarkDownloaded(string id, string localPath)

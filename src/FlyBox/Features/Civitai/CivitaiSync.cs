@@ -97,6 +97,11 @@ internal sealed class CivitaiSync(CivitaiDb db, string dataFolder, MediaOptions 
                 string url = item.TryGetProperty("url", out var uEl) ? uEl.GetString() ?? "" : "";
                 if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(url)) continue;
                 string nsfw = item.TryGetProperty("nsfwLevel", out var nEl) ? nEl.ToString() : "Normal";
+                int browsing = item.TryGetProperty("browsingLevel", out var bEl) && bEl.TryGetInt32(out int bv) ? bv : CivitaiDb.InferBrowsingLevel(nsfw);
+                long postId = item.TryGetProperty("postId", out var pidEl) && pidEl.TryGetInt64(out long pv) ? pv : 0;
+                int width = item.TryGetProperty("width", out var wEl) && wEl.TryGetInt32(out int wv) ? wv : 0;
+                int height = item.TryGetProperty("height", out var hEl) && hEl.TryGetInt32(out int hv) ? hv : 0;
+                string baseModel = item.TryGetProperty("baseModel", out var bmEl) && bmEl.ValueKind == JsonValueKind.String ? bmEl.GetString() ?? "" : "";
                 string type = item.TryGetProperty("type", out var tEl) ? tEl.GetString() ?? "image" : "image";
                 string created = item.TryGetProperty("createdAt", out var cEl) ? cEl.GetString() ?? "" : "";
                 string? prompt = null;
@@ -104,7 +109,7 @@ internal sealed class CivitaiSync(CivitaiDb db, string dataFolder, MediaOptions 
                     metaEl.TryGetProperty("prompt", out var pEl) && pEl.ValueKind == JsonValueKind.String)
                     prompt = pEl.GetString();
 
-                batch.Add(new(id, creator, url, SanitizeFolder(nsfw), type, created, prompt));
+                batch.Add(new(id, creator, url, SanitizeFolder(nsfw), type, created, prompt, postId, browsing, width, height, baseModel));
                 if (knownIds.Add(id))
                 {
                     newInPage++;
