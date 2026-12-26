@@ -54,8 +54,8 @@ internal sealed class CivitaiSync(CivitaiDb db, string dataFolder, MediaOptions 
         return client;
     }
 
-    public async Task<(int NewRecords, int Downloaded, int Failed)> SyncCreatorAsync(
-        string creator, string apiKey, bool fullSync,
+    public async Task<(int NewRecords, int Downloaded, int Failed, int Skipped)> SyncCreatorAsync(
+        string creator, string apiKey, bool fullSync, string? baseModelFilter,
         IProgress<SyncProgress>? progress, CancellationToken ct)
     {
         using var apiClient = CreateHttp(apiKey, TimeSpan.FromSeconds(30));
@@ -148,16 +148,38 @@ internal sealed class CivitaiSync(CivitaiDb db, string dataFolder, MediaOptions 
         FlushBatch(creator, batch);
         db.SetSyncState(creator, null, true);
 
-        // 下载所有缺失且未忽略的媒体
-        var pending = db.GetPendingDownloads(creator);
+        // 下载所有缺失且未忽略的媒体（按底模过滤）
+        var allPending = db.GetPendingDownloads(creator);
+        var pending = string.IsNullOrWhiteSpace(baseModelFilter)
+            ? allPending
+            : allPending.Where(item => MatchesBaseModel(item.BaseModel, baseModelFilter)).ToList();
+        int skipped = allPending.Count - pending.Count;
+
         if (pending.Count == 0)
         {
-            progress?.Report(new(100, $"[{creator}] 已是最新（新增 {addedTotal} 条，无需下载）。"));
-            return (addedTotal, 0, 0);
+            string skipNote = skipped > 0 ? $"，底模过滤跳过 {skipped} 份" : "";
+            progress?.Report(new(100, $"[{creator}] 已是最新（新增 {addedTotal} 条{skipNote}，无需下载）。"));
+            return (addedTotal, 0, 0, skipped);
         }
 
         var (downloaded, failed) = await DownloadPendingAsync(creator, pending, apiKey, progress, ct);
-        return (addedTotal, downloaded, failed);
+        return (addedTotal, downloaded, failed, skipped);
+    }
+
+    internal static bool MatchesBaseModel(string? baseModel, string? filter)
+    {
+        if (string.IsNullOrWhiteSpace(filter)) return true;
+        string bm = (baseModel ?? "").Trim();
+        string f = filter.Trim();
+        if (f.StartsWith('!'))
+        {
+            var excludes = f[1..].Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (bm.Length == 0) return true;
+            return !excludes.Any(ex => bm.Contains(ex, StringComparison.OrdinalIgnoreCase));
+        }
+        var includes = f.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (includes.Length == 0) return true;
+        return bm.Length > 0 && includes.Any(inc => bm.Contains(inc, StringComparison.OrdinalIgnoreCase));
     }
 
     void FlushBatch(string creator, List<CivitaiImageRecord> batch)

@@ -78,7 +78,16 @@
       <DockPanel>
        <Button x:Name="BatchSyncButton" DockPanel.Dock="Right" Click="SyncFilteredCreators" Content="⚡ 批量追更" Padding="14,8" Margin="8,0,0,0" ToolTip="按当前筛选列表依次快速追更（建议先按星级筛选）"/>
        <Button x:Name="RefreshButton" DockPanel.Dock="Right" Click="RefreshFollowing" Style="{StaticResource Main}" Content="刷新关注列表" Padding="14,8" Margin="10,0,0,0"/>
-       <ComboBox x:Name="FilterBox" DockPanel.Dock="Right" Width="142" Padding="8,6" SelectedIndex="0" Margin="10,0,0,0" SelectionChanged="FilterChanged">
+       <ComboBox x:Name="BaseModelBox" DockPanel.Dock="Right" Width="138" Padding="8,6" SelectedIndex="0" Margin="8,0,0,0" SelectionChanged="BaseModelChanged" ToolTip="下载底模过滤：追更/全量时只下载符合所选底模的作品">
+        <ComboBoxItem Tag="">全部底模</ComboBoxItem>
+        <ComboBoxItem Tag="!SD 1.">排除 SD 1.x</ComboBoxItem>
+        <ComboBoxItem Tag="Illustrious|NoobAI|Pony|Flux|SDXL|Krea|Qwen|Wan">仅主流新底模</ComboBoxItem>
+        <ComboBoxItem Tag="Illustrious|NoobAI">仅 Illustrious/Noob</ComboBoxItem>
+        <ComboBoxItem Tag="Pony">仅 Pony</ComboBoxItem>
+        <ComboBoxItem Tag="Flux">仅 Flux</ComboBoxItem>
+        <ComboBoxItem Tag="SDXL">仅 SDXL</ComboBoxItem>
+       </ComboBox>
+       <ComboBox x:Name="FilterBox" DockPanel.Dock="Right" Width="136" Padding="8,6" SelectedIndex="0" Margin="10,0,0,0" SelectionChanged="FilterChanged">
         <ComboBoxItem>全部画师</ComboBoxItem>
         <ComboBoxItem>★ 已评星 (1~5星)</ComboBoxItem>
         <ComboBoxItem>★★★★★ 5星</ComboBoxItem>
@@ -130,6 +139,7 @@
                <Button Content="全量" Click="FullSyncCreator" Tag="{Binding Username}" Padding="9,5" Margin="0,0,6,0" ToolTip="全量同步并补齐该画师历史作品"/>
                <Button Content="主页 ↗" Click="OpenProfile" Tag="{Binding Username}" Style="{StaticResource Link}" Padding="7,5"/>
                <Button Content="目录" Click="OpenCreatorFolder" Tag="{Binding LocalFolder}" Visibility="{Binding FolderVisibility}" Padding="9,5" Margin="4,0,0,0"/>
+               <Button Content="取关" Click="UnfollowCreator" Tag="{Binding Username}" Style="{StaticResource Link}" Foreground="{DynamicResource MutedBrush}" Padding="7,5" Margin="2,0,0,0" ToolTip="从 civitai.red 取消关注该画师"/>
               </StackPanel>
               <StackPanel VerticalAlignment="Center">
                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">

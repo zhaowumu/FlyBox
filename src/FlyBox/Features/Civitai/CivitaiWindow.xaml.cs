@@ -79,6 +79,8 @@ public partial class CivitaiWindow : Window
     CancellationTokenSource? fetching;
     CancellationTokenSource? syncing;
     bool verifying;
+    bool unfollowing;
+    bool syncingUi;
 
     internal bool Busy => fetching != null || syncing != null || verifying;
 
@@ -152,7 +154,41 @@ public partial class CivitaiWindow : Window
             ? Visibility.Visible : Visibility.Collapsed;
         OpenDataButton.Visibility = !string.IsNullOrWhiteSpace(options.DataFolder) && Directory.Exists(options.DataFolder)
             ? Visibility.Visible : Visibility.Collapsed;
+        SyncBaseModelBox();
         UpdateSidebar();
+    }
+
+    void SyncBaseModelBox()
+    {
+        if (BaseModelBox == null) return;
+        syncingUi = true;
+        try
+        {
+            string target = options.BaseModelFilter ?? "";
+            int found = 0;
+            for (int i = 0; i < BaseModelBox.Items.Count; i++)
+            {
+                if (BaseModelBox.Items[i] is ComboBoxItem item &&
+                    string.Equals(item.Tag?.ToString() ?? "", target, StringComparison.OrdinalIgnoreCase))
+                {
+                    found = i;
+                    break;
+                }
+            }
+            BaseModelBox.SelectedIndex = found;
+        }
+        finally { syncingUi = false; }
+    }
+
+    void BaseModelChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (syncingUi || BaseModelBox?.SelectedItem is not ComboBoxItem item) return;
+        string filter = item.Tag?.ToString() ?? "";
+        options.BaseModelFilter = filter;
+        app.Save();
+        Status.Text = string.IsNullOrEmpty(filter)
+            ? "底模过滤已关闭：下载全部底模作品。"
+            : $"底模过滤已设为「{item.Content}」：同步时仅下载匹配的底模作品。";
     }
 
     void UpdateSidebar()
@@ -531,7 +567,8 @@ public partial class CivitaiWindow : Window
         SyncBar.Visibility = Visibility.Visible;
         SyncBar.IsIndeterminate = true;
 
-        int totalNew = 0, totalDl = 0, totalFail = 0, doneCreators = 0;
+        int totalNew = 0, totalDl = 0, totalFail = 0, totalSkipped = 0, doneCreators = 0;
+        string baseModelFilter = options.BaseModelFilter ?? "";
         var engine = new CivitaiSync(activeDb, options.DataFolder, app.Settings.Media);
         var progress = new Progress<SyncProgress>(p =>
         {
@@ -547,17 +584,20 @@ public partial class CivitaiWindow : Window
             foreach (var creator in targetCreators)
             {
                 cts.Token.ThrowIfCancellationRequested();
-                var (added, dl, fail) = await engine.SyncCreatorAsync(creator, options.ApiKey, fullSync, progress, cts.Token);
+                var (added, dl, fail, skipped) = await engine.SyncCreatorAsync(creator, options.ApiKey, fullSync, baseModelFilter, progress, cts.Token);
                 totalNew += added;
                 totalDl += dl;
                 totalFail += fail;
+                totalSkipped += skipped;
                 doneCreators++;
                 previewCache.TryRemove(creator, out _);
                 (dbSummaries, dbPreviews) = await Task.Run(() => (activeDb.GetCreatorSummaries(), activeDb.GetCreatorPreviewPaths(MaxPreviewsPerCreator)));
                 UpdateSidebar();
                 RefreshList();
             }
-            Status.Text = $"同步完成（{doneCreators} 位画师）：新增记录 {totalNew} 条，下载 {totalDl} 份" + (totalFail > 0 ? $"，失败 {totalFail} 份。" : "。");
+            Status.Text = $"同步完成（{doneCreators} 位画师）：新增记录 {totalNew} 条，下载 {totalDl} 份" +
+                (totalSkipped > 0 ? $"，底模过滤跳过 {totalSkipped} 份" : "") +
+                (totalFail > 0 ? $"，失败 {totalFail} 份。" : "。");
         }
         catch (OperationCanceledException)
         {
@@ -603,6 +643,117 @@ public partial class CivitaiWindow : Window
 
         Status.Text = next > 0 ? $"已将 {row.Username} 设为 {next} 星。" : $"已清除 {row.Username} 的星级。";
         RefreshList();
+    }
+
+    async void UnfollowCreator(object sender, RoutedEventArgs e)
+    {
+        if (unfollowing) return;
+        if (((Button)sender).Tag is not string name || string.IsNullOrWhiteSpace(name)) return;
+        var target = creators.FirstOrDefault(c => c.Username.Equals(name, StringComparison.OrdinalIgnoreCase));
+        if (target == null) return;
+        if (string.IsNullOrWhiteSpace(options.ApiKey))
+        {
+            SettingsTab.IsChecked = true;
+            Status.Text = "取关需要有效的 API Key，请先在「账号与设置」配置。";
+            return;
+        }
+
+        string creatorDir = string.IsNullOrWhiteSpace(options.DataFolder) ? "" : Path.Combine(options.DataFolder, target.Username);
+        bool hasLocalDir = !string.IsNullOrEmpty(creatorDir) && Directory.Exists(creatorDir);
+        var (confirmed, recycleLocal) = ConfirmUnfollow(target.Username, hasLocalDir);
+        if (!confirmed) return;
+
+        unfollowing = true;
+        Status.Text = $"正在从 civitai.red 取消关注 {target.Username}…";
+        try
+        {
+            var client = new CivitaiClient(app.Settings.Media);
+            var (ok, message) = await client.UnfollowCreatorAsync(target.Id, options.ApiKey, lifetime.Token);
+            if (!ok)
+            {
+                Status.Text = $"取关 {target.Username} 失败：{message}";
+                return;
+            }
+
+            creators.RemoveAll(c => c.Username.Equals(target.Username, StringComparison.OrdinalIgnoreCase));
+            CivitaiLibrary.SaveCache(app.Root, creators);
+            EnsureDb()?.MarkUnfollowed(target.Username);
+            previewCache.TryRemove(target.Username, out _);
+
+            string extra = "";
+            if (recycleLocal && hasLocalDir)
+            {
+                try
+                {
+                    Microsoft.VisualBasic.FileIO.FileSystem.DeleteDirectory(
+                        creatorDir,
+                        Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs,
+                        Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
+                    dbSummaries.Remove(target.Username);
+                    dbPreviews.Remove(target.Username);
+                    extra = "（本地目录已移入回收站）";
+                }
+                catch { extra = "（本地目录移入回收站失败，请手动清理）"; }
+            }
+
+            UpdateSidebar();
+            RefreshList();
+            Status.Text = $"已取关 {target.Username}{extra}。";
+        }
+        catch (OperationCanceledException) { }
+        finally { unfollowing = false; }
+    }
+
+    (bool Confirmed, bool RecycleLocal) ConfirmUnfollow(string username, bool hasLocalDir)
+    {
+        bool confirmed = false;
+        var dlg = new Window
+        {
+            Owner = this,
+            Title = "确认取关",
+            Width = 390,
+            SizeToContent = SizeToContent.Height,
+            ResizeMode = ResizeMode.NoResize,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Background = (Brush)FindResource("CanvasBrush"),
+            Foreground = (Brush)FindResource("InkBrush"),
+            FontFamily = FontFamily,
+            FontSize = 13
+        };
+        var root = new StackPanel { Margin = new Thickness(20) };
+        root.Children.Add(new TextBlock
+        {
+            Text = $"确定要在 civitai.red 上取消关注「{username}」吗？",
+            FontSize = 14,
+            FontWeight = FontWeights.SemiBold,
+            TextWrapping = TextWrapping.Wrap
+        });
+        root.Children.Add(new TextBlock
+        {
+            Text = "取消关注后会从当前关注列表移除，默认保留本地已下载的图片。",
+            Foreground = (Brush)FindResource("MutedBrush"),
+            Margin = new Thickness(0, 8, 0, 12),
+            TextWrapping = TextWrapping.Wrap
+        });
+        var check = new CheckBox
+        {
+            Content = "同时将该画师的本地文件夹移入回收站",
+            Foreground = (Brush)FindResource("InkBrush"),
+            Margin = new Thickness(0, 0, 0, 14),
+            Visibility = hasLocalDir ? Visibility.Visible : Visibility.Collapsed
+        };
+        root.Children.Add(check);
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        var cancelBtn = new Button { Content = "取消", Padding = new Thickness(14, 6, 14, 6), Margin = new Thickness(0, 0, 8, 0), IsCancel = true };
+        var okBtn = new Button { Content = "确认取关", Padding = new Thickness(14, 6, 14, 6), Style = (Style)FindResource("Main"), IsDefault = true };
+        cancelBtn.Click += (_, _) => dlg.Close();
+        okBtn.Click += (_, _) => { confirmed = true; dlg.Close(); };
+        buttons.Children.Add(cancelBtn);
+        buttons.Children.Add(okBtn);
+        root.Children.Add(buttons);
+        dlg.Content = root;
+        dlg.ShowDialog();
+        return (confirmed, check.IsChecked == true);
     }
 
     void OpenProfile(object sender, RoutedEventArgs e)

@@ -591,6 +591,15 @@ internal sealed class CivitaiDb
         cmd.ExecuteNonQuery();
     }
 
+    public void MarkUnfollowed(string username)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "UPDATE creators SET is_following = 0 WHERE username = $u;";
+        cmd.Parameters.AddWithValue("$u", username);
+        cmd.ExecuteNonQuery();
+    }
+
     public HashSet<string> GetCreatorKnownIds(string creator)
     {
         HashSet<string> ids = new(StringComparer.OrdinalIgnoreCase);

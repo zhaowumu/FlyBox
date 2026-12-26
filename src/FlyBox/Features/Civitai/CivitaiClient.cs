@@ -184,6 +184,50 @@ internal sealed class CivitaiClient(MediaOptions network)
         return list;
     }
 
+    public async Task<(bool Ok, string Message)> UnfollowCreatorAsync(long targetUserId, string apiKey, CancellationToken ct)
+    {
+        if (targetUserId <= 0)
+            return (false, "缺少该画师的 Civitai ID，请先点击「刷新关注列表」。");
+        if (string.IsNullOrWhiteSpace(apiKey))
+            return (false, "请先配置 Civitai API Key。");
+
+        using var client = CreateHttp(apiKey, $"{BaseHost}/");
+        client.DefaultRequestHeaders.Add("x-trpc-source", "react");
+        var url = $"{BaseHost}/api/trpc/user.toggleFollow";
+        var payload = JsonSerializer.Serialize(new { json = new { targetUserId } });
+
+        try
+        {
+            for (int step = 0; step < 2; step++)
+            {
+                using var content = new StringContent(payload, System.Text.Encoding.UTF8, "application/json");
+                using var resp = await client.PostAsync(url, content, ct);
+                if (resp.StatusCode == HttpStatusCode.Unauthorized)
+                    return (false, "API Key 无效或无权限（401）。");
+                resp.EnsureSuccessStatusCode();
+                string body = await resp.Content.ReadAsStringAsync(ct);
+                using var doc = JsonDocument.Parse(body);
+                bool following = doc.RootElement.TryGetProperty("result", out var res) &&
+                    res.TryGetProperty("data", out var data) &&
+                    data.TryGetProperty("json", out var json) &&
+                    json.TryGetProperty("following", out var f) &&
+                    f.ValueKind == JsonValueKind.True;
+                if (!following)
+                    return (true, "已取消关注。");
+            }
+            return (false, "取消关注未生效，请稍后重试。");
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (HttpRequestException ex)
+        {
+            return (false, $"请求失败（{ex.StatusCode?.ToString() ?? "网络异常"}）。");
+        }
+        catch (Exception ex)
+        {
+            return (false, "取关失败：" + ex.Message);
+        }
+    }
+
     static string ToThumbnailUrl(string url, int width)
     {
         if (Regex.IsMatch(url, @"/width=\d+/", RegexOptions.IgnoreCase))
