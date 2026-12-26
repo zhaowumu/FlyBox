@@ -842,14 +842,14 @@ internal sealed class CivitaiDb
         return list;
     }
 
-    public Dictionary<string, List<string>> GetCreatorPreviewPaths(int maxPerCreator = 4)
+    public Dictionary<string, List<string>> GetCreatorPreviewPaths(int maxPerCreator = 6)
     {
-        Dictionary<string, List<string>> map = new(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, List<(string Path, long PostId)>> raw = new(StringComparer.OrdinalIgnoreCase);
         using var conn = Open();
         using var cmd = conn.CreateCommand();
         cmd.CommandText = """
-            SELECT creator, local_path FROM (
-                SELECT creator, local_path,
+            SELECT creator, local_path, post_id FROM (
+                SELECT creator, local_path, COALESCE(post_id, 0) AS post_id,
                        ROW_NUMBER() OVER (PARTITION BY creator ORDER BY created_at DESC, id DESC) AS rn
                 FROM media
                 WHERE ignored = 0
@@ -858,20 +858,44 @@ internal sealed class CivitaiDb
             )
             WHERE rn <= $limit;
             """;
-        cmd.Parameters.AddWithValue("$limit", maxPerCreator + 4);
+        cmd.Parameters.AddWithValue("$limit", maxPerCreator * 4);
         using var reader = cmd.ExecuteReader();
         while (reader.Read())
         {
             string creator = reader.GetString(0);
             string path = ToFullPath(reader.GetString(1), creator);
+            long postId = reader.IsDBNull(2) ? 0 : reader.GetInt64(2);
             if (!ImageOnlyExts.Contains(System.IO.Path.GetExtension(path))) continue;
-            if (!map.TryGetValue(creator, out var list))
+            if (!raw.TryGetValue(creator, out var bucket))
             {
-                list = [];
-                map[creator] = list;
+                bucket = [];
+                raw[creator] = bucket;
             }
-            if (list.Count < maxPerCreator && File.Exists(path))
-                list.Add(path);
+            if (bucket.Count < maxPerCreator * 4)
+                bucket.Add((path, postId));
+        }
+
+        Dictionary<string, List<string>> map = new(StringComparer.OrdinalIgnoreCase);
+        foreach (var (creator, items) in raw)
+        {
+            List<string> picked = [];
+            List<string> fallback = [];
+            HashSet<long> seenPosts = [];
+            foreach (var (path, postId) in items)
+            {
+                if (picked.Count >= maxPerCreator) break;
+                if (!File.Exists(path)) continue;
+                if (postId <= 0 || seenPosts.Add(postId))
+                    picked.Add(path);
+                else if (fallback.Count < maxPerCreator)
+                    fallback.Add(path);
+            }
+            foreach (var path in fallback)
+            {
+                if (picked.Count >= maxPerCreator) break;
+                picked.Add(path);
+            }
+            if (picked.Count > 0) map[creator] = picked;
         }
         return map;
     }

@@ -161,17 +161,55 @@ internal sealed class CivitaiClient(MediaOptions network)
     public async Task<List<CivitaiPreviewItem>> FetchCreatorPreviewUrlsAsync(
         HttpClient client, string username, int limit, CancellationToken ct)
     {
-        var url = $"{BaseHost}/api/v1/images?username={Uri.EscapeDataString(username.Trim())}&limit={limit + 4}&nsfw=X&browsingLevel=31&period=AllTime&sort=Newest";
+        int fetchCount = Math.Clamp(limit * 4, 12, 30);
+        var url = $"{BaseHost}/api/v1/images?username={Uri.EscapeDataString(username.Trim())}&limit={fetchCount}&nsfw=X&browsingLevel=31&period=AllTime&sort=Newest";
+        string body = await GetWithRetryAsync(client, url, ct);
+        using var doc = JsonDocument.Parse(body);
+        return ExtractDistinctPreviews(doc.RootElement, limit);
+    }
+
+    public async Task<(int NewCount, bool HasMore, List<CivitaiPreviewItem> Previews)> ProbeCreatorUpdatesAsync(
+        HttpClient client, string username, HashSet<string> knownIds, int previewLimit, CancellationToken ct)
+    {
+        const int probeLimit = 20;
+        var url = $"{BaseHost}/api/v1/images?username={Uri.EscapeDataString(username.Trim())}&limit={probeLimit}&nsfw=X&browsingLevel=31&period=AllTime&sort=Newest";
         string body = await GetWithRetryAsync(client, url, ct);
         using var doc = JsonDocument.Parse(body);
         var root = doc.RootElement;
-        List<CivitaiPreviewItem> list = [];
+        var previews = ExtractDistinctPreviews(root, previewLimit);
+
         if (!root.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array)
-            return list;
+            return (0, false, previews);
+
+        int newCount = 0;
+        bool hitKnown = false;
+        int total = 0;
+        foreach (var item in items.EnumerateArray())
+        {
+            string id = item.TryGetProperty("id", out var idEl) ? idEl.ToString() : "";
+            if (string.IsNullOrWhiteSpace(id)) continue;
+            total++;
+            if (knownIds.Contains(id))
+            {
+                hitKnown = true;
+                break;
+            }
+            newCount++;
+        }
+        bool hasMore = !hitKnown && total >= probeLimit;
+        return (newCount, hasMore, previews);
+    }
+
+    static List<CivitaiPreviewItem> ExtractDistinctPreviews(JsonElement root, int limit)
+    {
+        List<CivitaiPreviewItem> picked = [];
+        List<CivitaiPreviewItem> fallback = [];
+        HashSet<long> seenPosts = [];
+        if (!root.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array)
+            return picked;
 
         foreach (var item in items.EnumerateArray())
         {
-            if (list.Count >= limit) break;
             string type = item.TryGetProperty("type", out var tEl) ? tEl.GetString() ?? "image" : "image";
             if (type.Equals("video", StringComparison.OrdinalIgnoreCase)) continue;
             string imgUrl = item.TryGetProperty("url", out var uEl) ? uEl.GetString() ?? "" : "";
@@ -179,9 +217,19 @@ internal sealed class CivitaiClient(MediaOptions network)
             if (imgUrl.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase) ||
                 imgUrl.EndsWith(".webm", StringComparison.OrdinalIgnoreCase))
                 continue;
-            list.Add(new(ToThumbnailUrl(imgUrl, 256), imgUrl));
+            long postId = item.TryGetProperty("postId", out var pEl) && pEl.TryGetInt64(out long pv) ? pv : 0;
+            var entry = new CivitaiPreviewItem(ToThumbnailUrl(imgUrl, 300), imgUrl);
+            if (picked.Count < limit && (postId <= 0 || seenPosts.Add(postId)))
+                picked.Add(entry);
+            else if (fallback.Count < limit)
+                fallback.Add(entry);
         }
-        return list;
+        foreach (var entry in fallback)
+        {
+            if (picked.Count >= limit) break;
+            picked.Add(entry);
+        }
+        return picked;
     }
 
     public async Task<(bool Ok, string Message)> UnfollowCreatorAsync(long targetUserId, string apiKey, CancellationToken ct)

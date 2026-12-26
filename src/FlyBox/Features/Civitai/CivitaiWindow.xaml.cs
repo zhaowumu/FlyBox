@@ -19,7 +19,7 @@ namespace FlyBox;
 
 public partial class CivitaiWindow : Window
 {
-    const int MaxPreviewsPerCreator = 4;
+    const int MaxPreviewsPerCreator = 6;
 
     sealed class PreviewThumb
     {
@@ -38,6 +38,9 @@ public partial class CivitaiWindow : Window
         public required string Detail { get; init; }
         public required int Rating { get; init; }
         public required int FileCount { get; init; }
+        public required int NewCount { get; init; }
+        public required bool HasMoreNew { get; init; }
+        public required bool CompactMode { get; init; }
         public required string LocalFolder { get; init; }
         public required List<string> LocalPreviewPaths { get; init; }
         public ObservableCollection<PreviewThumb> Previews { get; } = [];
@@ -51,8 +54,10 @@ public partial class CivitaiWindow : Window
         public Brush Star3Brush => Rating >= 3 ? GoldBrush : Muted;
         public Brush Star4Brush => Rating >= 4 ? GoldBrush : Muted;
         public Brush Star5Brush => Rating >= 5 ? GoldBrush : Muted;
+        public string UpdateBadgeText => NewCount > 0 ? (HasMoreNew ? $"+{NewCount}+ 新" : $"+{NewCount} 新") : "";
+        public Visibility UpdateBadgeVisibility => NewCount > 0 ? Visibility.Visible : Visibility.Collapsed;
         public Visibility FolderVisibility => string.IsNullOrEmpty(LocalFolder) ? Visibility.Collapsed : Visibility.Visible;
-        public Visibility PreviewVisibility => Previews.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        public Visibility PreviewVisibility => !CompactMode && Previews.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
         public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -69,6 +74,7 @@ public partial class CivitaiWindow : Window
     readonly CancellationTokenSource lifetime = new();
     readonly ConcurrentDictionary<string, List<PreviewThumb>> previewCache = new(StringComparer.OrdinalIgnoreCase);
     readonly ConcurrentDictionary<string, byte> previewInFlight = new(StringComparer.OrdinalIgnoreCase);
+    readonly ConcurrentDictionary<string, (int Count, bool HasMore)> pendingUpdates = new(StringComparer.OrdinalIgnoreCase);
     readonly SemaphoreSlim onlinePreviewGate = new(3, 3);
     List<CivitaiCreator> creators = [];
     Dictionary<string, DbCreatorSummary> dbSummaries = new(StringComparer.OrdinalIgnoreCase);
@@ -78,11 +84,12 @@ public partial class CivitaiWindow : Window
     CivitaiDb? db;
     CancellationTokenSource? fetching;
     CancellationTokenSource? syncing;
+    CancellationTokenSource? probing;
     bool verifying;
     bool unfollowing;
     bool syncingUi;
 
-    internal bool Busy => fetching != null || syncing != null || verifying;
+    internal bool Busy => fetching != null || syncing != null || probing != null || verifying;
 
     internal CivitaiWindow(App owner)
     {
@@ -129,6 +136,7 @@ public partial class CivitaiWindow : Window
         lifetime.Cancel();
         fetching?.Cancel();
         syncing?.Cancel();
+        probing?.Cancel();
         previewHttp?.Dispose();
         previewHttp = null;
     }
@@ -258,7 +266,10 @@ public partial class CivitaiWindow : Window
     {
         if (CreatorList == null) return;
         string query = SearchBox?.Text?.Trim() ?? "";
-        int filter = FilterBox?.SelectedIndex ?? 0;
+        int starFilter = FilterBox?.SelectedIndex ?? 0;
+        int statusFilter = StatusFilterBox?.SelectedIndex ?? 0;
+        int sortMode = SortBox?.SelectedIndex ?? 0;
+        bool compact = CompactToggle?.IsChecked == true;
 
         var rows = creators.Select(c =>
         {
@@ -267,6 +278,7 @@ public partial class CivitaiWindow : Window
             int total = st?.TotalCount ?? 0;
             int ignored = st?.IgnoredCount ?? 0;
             creatorRatings.TryGetValue(c.Username, out int rating);
+            pendingUpdates.TryGetValue(c.Username, out var upd);
             string detail = files > 0
                 ? $"本地 {files} 份" + (total > 0 ? $"   ·   记录 {total}" : "") + (ignored > 0 ? $"   ·   忽略 {ignored}" : "")
                 : (total > 0 ? $"本地 0 份   ·   记录 {total}" : "本地尚未下载");
@@ -279,32 +291,46 @@ public partial class CivitaiWindow : Window
                 Detail = detail,
                 Rating = rating,
                 FileCount = files,
+                NewCount = upd.Count,
+                HasMoreNew = upd.HasMore,
+                CompactMode = compact,
                 LocalFolder = Directory.Exists(creatorDir) ? creatorDir : "",
                 LocalPreviewPaths = localPaths ?? []
             };
-            if (previewCache.TryGetValue(c.Username, out var cached) && cached.Count > 0)
+            if (!compact && previewCache.TryGetValue(c.Username, out var cached) && cached.Count > 0)
                 row.SetPreviews(cached);
             return row;
         });
 
         if (query.Length > 0)
             rows = rows.Where(r => r.Username.Contains(query, StringComparison.OrdinalIgnoreCase));
-        rows = filter switch
+
+        rows = starFilter switch
         {
             1 => rows.Where(r => r.Rating > 0),
             2 => rows.Where(r => r.Rating >= 5),
             3 => rows.Where(r => r.Rating >= 4),
             4 => rows.Where(r => r.Rating >= 3),
-            5 => rows.Where(r => r.FileCount > 0),
             _ => rows
         };
 
-        var list = rows
-            .OrderByDescending(r => r.Rating)
-            .ThenByDescending(r => r.FileCount > 0)
-            .ThenBy(r => r.Username, StringComparer.OrdinalIgnoreCase)
-            .ToList();
+        rows = statusFilter switch
+        {
+            1 => rows.Where(r => r.NewCount > 0),
+            2 => rows.Where(r => r.FileCount > 0),
+            3 => rows.Where(r => r.FileCount == 0),
+            _ => rows
+        };
 
+        var ordered = sortMode switch
+        {
+            1 => rows.OrderByDescending(r => r.NewCount).ThenByDescending(r => r.Rating).ThenBy(r => r.Username, StringComparer.OrdinalIgnoreCase),
+            2 => rows.OrderByDescending(r => r.FileCount).ThenByDescending(r => r.Rating).ThenBy(r => r.Username, StringComparer.OrdinalIgnoreCase),
+            3 => rows.OrderBy(r => r.Username, StringComparer.OrdinalIgnoreCase),
+            _ => rows.OrderByDescending(r => r.Rating).ThenByDescending(r => r.NewCount > 0).ThenByDescending(r => r.FileCount > 0).ThenBy(r => r.Username, StringComparer.OrdinalIgnoreCase)
+        };
+
+        var list = ordered.ToList();
         CreatorList.ItemsSource = list;
         bool empty = list.Count == 0;
         EmptyState.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
@@ -318,27 +344,113 @@ public partial class CivitaiWindow : Window
         CountLabel.Text = creators.Count > 0 ? $"关注的画师   ·   {list.Count} / {creators.Count}" : "关注的画师";
         int downloadedCreators = creators.Count(c => dbSummaries.TryGetValue(c.Username, out var s) && s.FileCount > 0);
         int ratedCreators = creators.Count(c => creatorRatings.TryGetValue(c.Username, out var rv) && rv > 0);
-        StatsBadge.Text = creators.Count > 0 ? $"本地已有图 {downloadedCreators} 位   ·   ★ 已评星 {ratedCreators} 位" : "";
+        int updatedCreators = pendingUpdates.Count(kv => kv.Value.Count > 0);
+        StatsBadge.Text = creators.Count > 0
+            ? $"本地已有图 {downloadedCreators} 位   ·   ★ 已评星 {ratedCreators} 位" + (updatedCreators > 0 ? $"   ·   有更新 {updatedCreators} 位" : "")
+            : "";
     }
 
     void SearchChanged(object sender, TextChangedEventArgs e) => RefreshList();
     void FilterChanged(object sender, SelectionChangedEventArgs e) => RefreshList();
+    void CompactModeChanged(object sender, RoutedEventArgs e) => RefreshList();
+
+    string GetPreviewCacheDir(string username)
+    {
+        string baseDir = !string.IsNullOrWhiteSpace(options.DataFolder) && Directory.Exists(options.DataFolder)
+            ? Path.Combine(options.DataFolder, ".preview-cache")
+            : Path.Combine(app.Root, "civitai-preview-cache");
+        string safe = string.Concat(username.Select(ch => Path.GetInvalidFileNameChars().Contains(ch) ? '_' : ch));
+        return Path.Combine(baseDir, safe);
+    }
+
+    List<PreviewThumb> TryLoadDiskPreviewCache(string username)
+    {
+        string dir = GetPreviewCacheDir(username);
+        if (!Directory.Exists(dir)) return [];
+        string metaPath = Path.Combine(dir, "meta.txt");
+        string[] urls = File.Exists(metaPath) ? File.ReadAllLines(metaPath) : [];
+        List<PreviewThumb> list = [];
+        for (int i = 0; i < MaxPreviewsPerCreator; i++)
+        {
+            string imgPath = Path.Combine(dir, $"{i}.img");
+            if (!File.Exists(imgPath)) continue;
+            try
+            {
+                var bmp = new BitmapImage();
+                bmp.BeginInit();
+                bmp.CacheOption = BitmapCacheOption.OnLoad;
+                bmp.DecodePixelWidth = 200;
+                bmp.UriSource = new Uri(imgPath, UriKind.Absolute);
+                bmp.EndInit();
+                bmp.Freeze();
+                string target = i < urls.Length && !string.IsNullOrWhiteSpace(urls[i])
+                    ? urls[i]
+                    : $"{CivitaiClient.BaseHost}/user/{Uri.EscapeDataString(username)}";
+                list.Add(new PreviewThumb
+                {
+                    Image = bmp,
+                    OpenTarget = target,
+                    Tooltip = $"{username} · 在线预览缓存（点击查看原图）"
+                });
+            }
+            catch { }
+        }
+        return list;
+    }
+
+    async Task<List<PreviewThumb>> DownloadAndCacheOnlinePreviewsAsync(
+        HttpClient http, string username, List<CivitaiPreviewItem> items, CancellationToken ct)
+    {
+        List<PreviewThumb> thumbs = [];
+        List<string> savedUrls = [];
+        string dir = GetPreviewCacheDir(username);
+        try { Directory.CreateDirectory(dir); } catch { }
+
+        int idx = 0;
+        foreach (var item in items)
+        {
+            if (ct.IsCancellationRequested || thumbs.Count >= MaxPreviewsPerCreator) break;
+            try
+            {
+                var bytes = await http.GetByteArrayAsync(item.ThumbUrl, ct);
+                var bmp = DecodeThumbnailBytes(bytes);
+                if (bmp != null)
+                {
+                    try { await File.WriteAllBytesAsync(Path.Combine(dir, $"{idx}.img"), bytes, ct); } catch { }
+                    savedUrls.Add(item.FullUrl);
+                    thumbs.Add(new PreviewThumb
+                    {
+                        Image = bmp,
+                        OpenTarget = item.FullUrl,
+                        Tooltip = $"{username} · 在线预览（点击查看原图）"
+                    });
+                    idx++;
+                }
+            }
+            catch { }
+        }
+        if (savedUrls.Count > 0)
+        {
+            try { await File.WriteAllLinesAsync(Path.Combine(dir, "meta.txt"), savedUrls, ct); } catch { }
+        }
+        return thumbs;
+    }
 
     void CreatorRowLoaded(object sender, RoutedEventArgs e)
     {
-        if (sender is FrameworkElement fe && fe.DataContext is CreatorRow row)
+        if (sender is FrameworkElement fe && fe.DataContext is CreatorRow row && !row.CompactMode)
             _ = LoadRowPreviewsAsync(fe, row);
     }
 
     void CreatorRowDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
-        if (sender is FrameworkElement fe && fe.IsLoaded && e.NewValue is CreatorRow row)
+        if (sender is FrameworkElement fe && fe.IsLoaded && e.NewValue is CreatorRow row && !row.CompactMode)
             _ = LoadRowPreviewsAsync(fe, row);
     }
 
     async Task LoadRowPreviewsAsync(FrameworkElement fe, CreatorRow row)
     {
-        if (lifetime.IsCancellationRequested) return;
+        if (lifetime.IsCancellationRequested || row.CompactMode) return;
         string username = row.Username;
 
         if (previewCache.TryGetValue(username, out var cached))
@@ -356,12 +468,24 @@ public partial class CivitaiWindow : Window
                 var paths = row.LocalPreviewPaths.ToArray();
                 var thumbs = await Task.Run(() => LoadLocalThumbnails(paths), lifetime.Token);
                 previewCache[username] = thumbs;
-                if (!lifetime.IsCancellationRequested && thumbs.Count > 0)
-                    row.SetPreviews(thumbs);
+                if (!lifetime.IsCancellationRequested && thumbs.Count > 0 &&
+                    fe.DataContext is CreatorRow curLocal && curLocal.Username.Equals(username, StringComparison.OrdinalIgnoreCase))
+                    curLocal.SetPreviews(thumbs);
                 return;
             }
 
-            // 本地尚未下载的画师：等 150ms 确认仍在可视区内再按限流拉取在线缩略图
+            // 先读本地磁盘缓存（.preview-cache），有则零流量秒出
+            var diskCached = await Task.Run(() => TryLoadDiskPreviewCache(username), lifetime.Token);
+            if (diskCached.Count > 0)
+            {
+                previewCache[username] = diskCached;
+                if (!lifetime.IsCancellationRequested &&
+                    fe.DataContext is CreatorRow curDisk && curDisk.Username.Equals(username, StringComparison.OrdinalIgnoreCase))
+                    curDisk.SetPreviews(diskCached);
+                return;
+            }
+
+            // 本地尚未下载且无磁盘缓存：等 150ms 确认仍在可视区内再按限流拉取在线缩略图
             await Task.Delay(150, lifetime.Token);
             if (!fe.IsLoaded || !ReferenceEquals(fe.DataContext, row)) return;
 
@@ -378,26 +502,7 @@ public partial class CivitaiWindow : Window
                 var client = new CivitaiClient(app.Settings.Media);
                 previewHttp ??= client.CreateHttp(options.ApiKey);
                 var items = await client.FetchCreatorPreviewUrlsAsync(previewHttp, username, MaxPreviewsPerCreator, lifetime.Token);
-                List<PreviewThumb> thumbs = [];
-                foreach (var item in items)
-                {
-                    if (lifetime.IsCancellationRequested) break;
-                    try
-                    {
-                        var bytes = await previewHttp.GetByteArrayAsync(item.ThumbUrl, lifetime.Token);
-                        var bmp = DecodeThumbnailBytes(bytes);
-                        if (bmp != null)
-                        {
-                            thumbs.Add(new PreviewThumb
-                            {
-                                Image = bmp,
-                                OpenTarget = item.FullUrl,
-                                Tooltip = $"{username} · 在线预览（点击查看原图）"
-                            });
-                        }
-                    }
-                    catch { }
-                }
+                var thumbs = await DownloadAndCacheOnlinePreviewsAsync(previewHttp, username, items, lifetime.Token);
                 previewCache[username] = thumbs;
                 if (!lifetime.IsCancellationRequested && thumbs.Count > 0 &&
                     fe.DataContext is CreatorRow current && current.Username.Equals(username, StringComparison.OrdinalIgnoreCase))
@@ -427,7 +532,7 @@ public partial class CivitaiWindow : Window
                 var bmp = new BitmapImage();
                 bmp.BeginInit();
                 bmp.CacheOption = BitmapCacheOption.OnLoad;
-                bmp.DecodePixelWidth = 140;
+                bmp.DecodePixelWidth = 200;
                 bmp.UriSource = new Uri(path, UriKind.Absolute);
                 bmp.EndInit();
                 bmp.Freeze();
@@ -452,7 +557,7 @@ public partial class CivitaiWindow : Window
             var bmp = new BitmapImage();
             bmp.BeginInit();
             bmp.CacheOption = BitmapCacheOption.OnLoad;
-            bmp.DecodePixelWidth = 140;
+            bmp.DecodePixelWidth = 200;
             bmp.StreamSource = ms;
             bmp.EndInit();
             bmp.Freeze();
@@ -529,6 +634,95 @@ public partial class CivitaiWindow : Window
         }
     }
 
+    async void ProbeUpdates(object sender, RoutedEventArgs e)
+    {
+        if (probing != null) { probing.Cancel(); return; }
+        if (syncing != null || fetching != null) { Status.Text = "请先等待当前任务完成。"; return; }
+        var visible = (CreatorList.ItemsSource as IEnumerable<CreatorRow>)?.Select(r => r.Username).ToArray() ?? [];
+        if (visible.Length == 0) { Status.Text = "当前筛选列表没有可检查的画师。"; return; }
+
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        probing = cts;
+        ProbeButton.Content = "停止检查";
+        SyncBar.Visibility = Visibility.Visible;
+        SyncBar.IsIndeterminate = false;
+        SyncBar.Value = 0;
+
+        var activeDb = EnsureDb();
+        var client = new CivitaiClient(app.Settings.Media);
+        using var http = client.CreateHttp(options.ApiKey);
+        int done = 0, updated = 0, totalNew = 0;
+
+        try
+        {
+            foreach (var creator in visible)
+            {
+                cts.Token.ThrowIfCancellationRequested();
+                Status.Text = $"正在检查更新（{done + 1}/{visible.Length}）：{creator}…";
+                try
+                {
+                    var known = activeDb != null
+                        ? await Task.Run(() => activeDb.GetCreatorKnownIds(creator), cts.Token)
+                        : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    var (newCount, hasMore, previews) = await client.ProbeCreatorUpdatesAsync(http, creator, known, MaxPreviewsPerCreator, cts.Token);
+                    if (newCount > 0)
+                    {
+                        pendingUpdates[creator] = (newCount, hasMore);
+                        updated++;
+                        totalNew += newCount;
+                    }
+                    else
+                    {
+                        pendingUpdates.TryRemove(creator, out _);
+                    }
+
+                    // 顺手刷新尚未本地下载画师的在线预览缓存
+                    if ((!dbPreviews.TryGetValue(creator, out var lp) || lp.Count == 0) && previews.Count > 0)
+                    {
+                        var thumbs = await DownloadAndCacheOnlinePreviewsAsync(http, creator, previews, cts.Token);
+                        if (thumbs.Count > 0) previewCache[creator] = thumbs;
+                    }
+                }
+                catch (OperationCanceledException) { throw; }
+                catch { }
+
+                done++;
+                SyncBar.Value = done * 100.0 / visible.Length;
+                if (done % 5 == 0 || done == visible.Length) RefreshList();
+                if (done < visible.Length) await Task.Delay(220, cts.Token);
+            }
+            Status.Text = updated > 0
+                ? $"检查完成（共 {done} 位）：发现 {updated} 位画师有新作品（至少 {totalNew} 份）。"
+                : $"检查完成（共 {done} 位）：全部已是最新。";
+        }
+        catch (OperationCanceledException)
+        {
+            Status.Text = $"已停止检查（已完成 {done}/{visible.Length}，发现 {updated} 位有更新）。";
+        }
+        finally
+        {
+            probing = null;
+            ProbeButton.Content = "🔍 检查更新";
+            SyncBar.Visibility = Visibility.Collapsed;
+            RefreshList();
+        }
+    }
+
+    void OpenCreatorMoreMenu(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button btn || btn.Tag is not string name || string.IsNullOrWhiteSpace(name)) return;
+        var menu = new ContextMenu();
+        var fullItem = new MenuItem { Header = "全量同步（补齐历史作品）" };
+        fullItem.Click += (_, _) => _ = RunSyncBatchAsync([name], fullSync: true);
+        var unfollowItem = new MenuItem { Header = "取消关注该画师…" };
+        unfollowItem.Click += (_, _) => _ = UnfollowCreatorByNameAsync(name);
+        menu.Items.Add(fullItem);
+        menu.Items.Add(new Separator());
+        menu.Items.Add(unfollowItem);
+        menu.PlacementTarget = btn;
+        menu.IsOpen = true;
+    }
+
     void QuickSyncCreator(object sender, RoutedEventArgs e)
     {
         if (((Button)sender).Tag is string name && !string.IsNullOrWhiteSpace(name))
@@ -590,6 +784,7 @@ public partial class CivitaiWindow : Window
                 totalFail += fail;
                 totalSkipped += skipped;
                 doneCreators++;
+                pendingUpdates.TryRemove(creator, out _);
                 previewCache.TryRemove(creator, out _);
                 (dbSummaries, dbPreviews) = await Task.Run(() => (activeDb.GetCreatorSummaries(), activeDb.GetCreatorPreviewPaths(MaxPreviewsPerCreator)));
                 UpdateSidebar();
@@ -647,8 +842,13 @@ public partial class CivitaiWindow : Window
 
     async void UnfollowCreator(object sender, RoutedEventArgs e)
     {
+        if (((Button)sender).Tag is string name && !string.IsNullOrWhiteSpace(name))
+            await UnfollowCreatorByNameAsync(name);
+    }
+
+    async Task UnfollowCreatorByNameAsync(string name)
+    {
         if (unfollowing) return;
-        if (((Button)sender).Tag is not string name || string.IsNullOrWhiteSpace(name)) return;
         var target = creators.FirstOrDefault(c => c.Username.Equals(name, StringComparison.OrdinalIgnoreCase));
         if (target == null) return;
         if (string.IsNullOrWhiteSpace(options.ApiKey))

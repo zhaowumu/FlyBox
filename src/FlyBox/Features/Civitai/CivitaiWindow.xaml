@@ -74,43 +74,62 @@
       </DockPanel>
      </Border>
 
-     <Border DockPanel.Dock="Top" Style="{StaticResource Sheet}" Padding="16,12" Margin="0,0,0,14">
-      <DockPanel>
-       <Button x:Name="BatchSyncButton" DockPanel.Dock="Right" Click="SyncFilteredCreators" Content="⚡ 批量追更" Padding="14,8" Margin="8,0,0,0" ToolTip="按当前筛选列表依次快速追更（建议先按星级筛选）"/>
-       <Button x:Name="RefreshButton" DockPanel.Dock="Right" Click="RefreshFollowing" Style="{StaticResource Main}" Content="刷新关注列表" Padding="14,8" Margin="10,0,0,0"/>
-       <ComboBox x:Name="BaseModelBox" DockPanel.Dock="Right" Width="138" Padding="8,6" SelectedIndex="0" Margin="8,0,0,0" SelectionChanged="BaseModelChanged" ToolTip="下载底模过滤：追更/全量时只下载符合所选底模的作品">
-        <ComboBoxItem Tag="">全部底模</ComboBoxItem>
-        <ComboBoxItem Tag="!SD 1.">排除 SD 1.x</ComboBoxItem>
-        <ComboBoxItem Tag="Illustrious|NoobAI|Pony|Flux|SDXL|Krea|Qwen|Wan">仅主流新底模</ComboBoxItem>
-        <ComboBoxItem Tag="Illustrious|NoobAI">仅 Illustrious/Noob</ComboBoxItem>
-        <ComboBoxItem Tag="Pony">仅 Pony</ComboBoxItem>
-        <ComboBoxItem Tag="Flux">仅 Flux</ComboBoxItem>
-        <ComboBoxItem Tag="SDXL">仅 SDXL</ComboBoxItem>
-       </ComboBox>
-       <ComboBox x:Name="FilterBox" DockPanel.Dock="Right" Width="136" Padding="8,6" SelectedIndex="0" Margin="10,0,0,0" SelectionChanged="FilterChanged">
-        <ComboBoxItem>全部画师</ComboBoxItem>
-        <ComboBoxItem>★ 已评星 (1~5星)</ComboBoxItem>
-        <ComboBoxItem>★★★★★ 5星</ComboBoxItem>
-        <ComboBoxItem>★★★★ 4星及以上</ComboBoxItem>
-        <ComboBoxItem>★★★ 3星及以上</ComboBoxItem>
-        <ComboBoxItem>本地已有图</ComboBoxItem>
-       </ComboBox>
-       <Grid>
-        <TextBox x:Name="SearchBox" TextChanged="SearchChanged" Padding="10,7"/>
-        <TextBlock IsHitTestVisible="False" Margin="12,0" VerticalAlignment="Center" Foreground="{DynamicResource HintBrush}" Text="搜索画师用户名…">
-         <TextBlock.Style>
-          <Style TargetType="TextBlock">
-           <Setter Property="Visibility" Value="Hidden"/>
-           <Style.Triggers>
-            <DataTrigger Binding="{Binding Text,ElementName=SearchBox}" Value="">
-             <Setter Property="Visibility" Value="Visible"/>
-            </DataTrigger>
-           </Style.Triggers>
-          </Style>
-         </TextBlock.Style>
-        </TextBlock>
-       </Grid>
-      </DockPanel>
+     <Border DockPanel.Dock="Top" Style="{StaticResource Sheet}" Padding="16,12" Margin="0,0,0,12">
+      <StackPanel>
+       <DockPanel Margin="0,0,0,10">
+        <Button x:Name="BatchSyncButton" DockPanel.Dock="Right" Click="SyncFilteredCreators" Content="⚡ 批量追更" Padding="13,7" Margin="8,0,0,0" ToolTip="按当前筛选列表依次快速追更（建议先按星级筛选）"/>
+        <Button x:Name="ProbeButton" DockPanel.Dock="Right" Click="ProbeUpdates" Content="🔍 检查更新" Padding="13,7" Margin="8,0,0,0" ToolTip="轻量探测当前筛选列表中的画师是否有新作品（不下载图片）"/>
+        <Button x:Name="RefreshButton" DockPanel.Dock="Right" Click="RefreshFollowing" Style="{StaticResource Main}" Content="刷新关注列表" Padding="13,7" Margin="10,0,0,0"/>
+        <Grid>
+         <TextBox x:Name="SearchBox" TextChanged="SearchChanged" Padding="10,7"/>
+         <TextBlock IsHitTestVisible="False" Margin="12,0" VerticalAlignment="Center" Foreground="{DynamicResource HintBrush}" Text="搜索画师用户名…">
+          <TextBlock.Style>
+           <Style TargetType="TextBlock">
+            <Setter Property="Visibility" Value="Hidden"/>
+            <Style.Triggers>
+             <DataTrigger Binding="{Binding Text,ElementName=SearchBox}" Value="">
+              <Setter Property="Visibility" Value="Visible"/>
+             </DataTrigger>
+            </Style.Triggers>
+           </Style>
+          </TextBlock.Style>
+         </TextBlock>
+        </Grid>
+       </DockPanel>
+       <DockPanel>
+        <CheckBox x:Name="CompactToggle" DockPanel.Dock="Right" Content="紧凑模式" VerticalAlignment="Center" Margin="10,0,0,0" Foreground="{DynamicResource MutedBrush}" Checked="CompactModeChanged" Unchecked="CompactModeChanged" ToolTip="隐藏缩略图预览，便于快速翻找大量画师"/>
+        <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+         <ComboBox x:Name="FilterBox" Width="126" Padding="8,5" SelectedIndex="0" Margin="0,0,8,0" SelectionChanged="FilterChanged" ToolTip="按画师星级筛选">
+          <ComboBoxItem>全部星级</ComboBoxItem>
+          <ComboBoxItem>★ 已评星 (1~5星)</ComboBoxItem>
+          <ComboBoxItem>★★★★★ 5星</ComboBoxItem>
+          <ComboBoxItem>★★★★ 4星+</ComboBoxItem>
+          <ComboBoxItem>★★★ 3星+</ComboBoxItem>
+         </ComboBox>
+         <ComboBox x:Name="StatusFilterBox" Width="114" Padding="8,5" SelectedIndex="0" Margin="0,0,8,0" SelectionChanged="FilterChanged" ToolTip="按本地下载/更新状态筛选">
+          <ComboBoxItem>全部状态</ComboBoxItem>
+          <ComboBoxItem>有新作品</ComboBoxItem>
+          <ComboBoxItem>本地已有图</ComboBoxItem>
+          <ComboBoxItem>尚未下载</ComboBoxItem>
+         </ComboBox>
+         <ComboBox x:Name="BaseModelBox" Width="140" Padding="8,5" SelectedIndex="0" Margin="0,0,8,0" SelectionChanged="BaseModelChanged" ToolTip="下载底模过滤：追更/全量时只下载符合所选底模的作品">
+          <ComboBoxItem Tag="">全部底模</ComboBoxItem>
+          <ComboBoxItem Tag="!SD 1.">排除 SD 1.x</ComboBoxItem>
+          <ComboBoxItem Tag="Illustrious|NoobAI|Pony|Flux|SDXL|Krea|Qwen|Wan">仅主流新底模</ComboBoxItem>
+          <ComboBoxItem Tag="Illustrious|NoobAI">仅 Illustrious/Noob</ComboBoxItem>
+          <ComboBoxItem Tag="Pony">仅 Pony</ComboBoxItem>
+          <ComboBoxItem Tag="Flux">仅 Flux</ComboBoxItem>
+          <ComboBoxItem Tag="SDXL">仅 SDXL</ComboBoxItem>
+         </ComboBox>
+         <ComboBox x:Name="SortBox" Width="114" Padding="8,5" SelectedIndex="0" SelectionChanged="FilterChanged" ToolTip="列表排序方式">
+          <ComboBoxItem>按星级优先</ComboBoxItem>
+          <ComboBoxItem>按更新数</ComboBoxItem>
+          <ComboBoxItem>按本地数量</ComboBoxItem>
+          <ComboBoxItem>按名称 A-Z</ComboBoxItem>
+         </ComboBox>
+        </WrapPanel>
+       </DockPanel>
+      </StackPanel>
      </Border>
 
      <Border Style="{StaticResource Sheet}" Padding="16,12">
@@ -131,15 +150,14 @@
         <ListBox x:Name="CreatorList" VirtualizingStackPanel.IsVirtualizing="True" VirtualizingStackPanel.VirtualizationMode="Recycling">
          <ListBox.ItemTemplate>
           <DataTemplate>
-           <Border BorderThickness="0,0,0,1" BorderBrush="{DynamicResource OutlineBrush}" Padding="6,11" Loaded="CreatorRowLoaded" DataContextChanged="CreatorRowDataContextChanged">
+           <Border BorderThickness="0,0,0,1" BorderBrush="{DynamicResource OutlineBrush}" Padding="6,12" Loaded="CreatorRowLoaded" DataContextChanged="CreatorRowDataContextChanged">
             <StackPanel>
              <DockPanel>
               <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
                <Button Content="⚡ 追更" Click="QuickSyncCreator" Tag="{Binding Username}" Padding="10,5" Margin="0,0,6,0" ToolTip="从最新作品开始增量拉取并下载新图"/>
-               <Button Content="全量" Click="FullSyncCreator" Tag="{Binding Username}" Padding="9,5" Margin="0,0,6,0" ToolTip="全量同步并补齐该画师历史作品"/>
-               <Button Content="主页 ↗" Click="OpenProfile" Tag="{Binding Username}" Style="{StaticResource Link}" Padding="7,5"/>
-               <Button Content="目录" Click="OpenCreatorFolder" Tag="{Binding LocalFolder}" Visibility="{Binding FolderVisibility}" Padding="9,5" Margin="4,0,0,0"/>
-               <Button Content="取关" Click="UnfollowCreator" Tag="{Binding Username}" Style="{StaticResource Link}" Foreground="{DynamicResource MutedBrush}" Padding="7,5" Margin="2,0,0,0" ToolTip="从 civitai.red 取消关注该画师"/>
+               <Button Content="目录" Click="OpenCreatorFolder" Tag="{Binding LocalFolder}" Visibility="{Binding FolderVisibility}" Padding="9,5" Margin="0,0,6,0"/>
+               <Button Content="主页 ↗" Click="OpenProfile" Tag="{Binding Username}" Style="{StaticResource Link}" Padding="7,5" Margin="0,0,2,0"/>
+               <Button Content="⋯" Click="OpenCreatorMoreMenu" Tag="{Binding Username}" Style="{StaticResource Link}" FontWeight="Bold" FontSize="15" Padding="8,3" ToolTip="更多操作（全量同步 / 取消关注）"/>
               </StackPanel>
               <StackPanel VerticalAlignment="Center">
                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -151,19 +169,22 @@
                  <Button Content="{Binding Star4Glyph}" Foreground="{Binding Star4Brush}" Tag="4" Click="RateCreator" Background="Transparent" BorderThickness="0" Padding="2,0" FontSize="14" Cursor="Hand"/>
                  <Button Content="{Binding Star5Glyph}" Foreground="{Binding Star5Brush}" Tag="5" Click="RateCreator" Background="Transparent" BorderThickness="0" Padding="2,0" FontSize="14" Cursor="Hand"/>
                 </StackPanel>
+                <Border Background="{DynamicResource AccentSoftBrush}" CornerRadius="9" Padding="7,2" Margin="8,0,0,0" VerticalAlignment="Center" Visibility="{Binding UpdateBadgeVisibility}">
+                 <TextBlock Text="{Binding UpdateBadgeText}" Foreground="{DynamicResource AccentInkBrush}" FontSize="11" FontWeight="SemiBold"/>
+                </Border>
                </StackPanel>
                <TextBlock Text="{Binding Detail}" Style="{StaticResource Minor}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
               </StackPanel>
              </DockPanel>
-             <ItemsControl ItemsSource="{Binding Previews}" Visibility="{Binding PreviewVisibility}" Margin="0,8,0,2">
+             <ItemsControl ItemsSource="{Binding Previews}" Visibility="{Binding PreviewVisibility}" Margin="0,10,0,2">
               <ItemsControl.ItemsPanel>
                <ItemsPanelTemplate>
-                <StackPanel Orientation="Horizontal"/>
+                <WrapPanel Orientation="Horizontal"/>
                </ItemsPanelTemplate>
               </ItemsControl.ItemsPanel>
               <ItemsControl.ItemTemplate>
                <DataTemplate>
-                <Border Width="68" Height="68" CornerRadius="7" Margin="0,0,8,0" ClipToBounds="True"
+                <Border Width="100" Height="134" CornerRadius="8" Margin="0,0,8,6" ClipToBounds="True"
                         BorderThickness="1" BorderBrush="{DynamicResource OutlineBrush}"
                         Background="{DynamicResource NavBrush}" Cursor="Hand"
                         MouseLeftButtonUp="PreviewThumbClick" ToolTip="{Binding Tooltip}">
