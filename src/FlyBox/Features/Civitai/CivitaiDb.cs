@@ -27,15 +27,17 @@ internal sealed class CivitaiDb
 
     readonly string dbPath;
     readonly string dataFolder;
+    readonly string dataFolderPrefix;
     readonly string connString;
 
     public string Path => dbPath;
 
     public CivitaiDb(string dataFolder)
     {
-        this.dataFolder = dataFolder;
-        Directory.CreateDirectory(dataFolder);
-        dbPath = System.IO.Path.Combine(dataFolder, "flybox.db");
+        this.dataFolder = System.IO.Path.GetFullPath(dataFolder).TrimEnd('\\', '/');
+        dataFolderPrefix = this.dataFolder + System.IO.Path.DirectorySeparatorChar;
+        Directory.CreateDirectory(this.dataFolder);
+        dbPath = System.IO.Path.Combine(this.dataFolder, "flybox.db");
         connString = new SqliteConnectionStringBuilder
         {
             DataSource = dbPath,
@@ -43,6 +45,36 @@ internal sealed class CivitaiDb
             Cache = SqliteCacheMode.Shared
         }.ToString();
         Initialize();
+    }
+
+    string ToRelativePath(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return "";
+        if (!System.IO.Path.IsPathRooted(path))
+            return path.Replace('/', '\\').TrimStart('\\');
+        string full = System.IO.Path.GetFullPath(path);
+        if (full.StartsWith(dataFolderPrefix, StringComparison.OrdinalIgnoreCase))
+            return full[dataFolderPrefix.Length..].Replace('/', '\\');
+        return path;
+    }
+
+    string ToFullPath(string storedPath, string? creator = null)
+    {
+        if (string.IsNullOrWhiteSpace(storedPath)) return "";
+        if (!System.IO.Path.IsPathRooted(storedPath))
+            return System.IO.Path.Combine(dataFolder, storedPath);
+        if (File.Exists(storedPath)) return storedPath;
+        if (!string.IsNullOrWhiteSpace(creator))
+        {
+            string marker = "\\" + creator + "\\";
+            int idx = storedPath.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
+            if (idx >= 0)
+            {
+                string candidate = System.IO.Path.Combine(dataFolder, storedPath[(idx + 1)..]);
+                if (File.Exists(candidate)) return candidate;
+            }
+        }
+        return storedPath;
     }
 
     SqliteConnection Open()
@@ -128,10 +160,78 @@ internal sealed class CivitaiDb
                 delta_json TEXT DEFAULT '{}',
                 created_at TEXT NOT NULL
             );
-
-            PRAGMA user_version = 1;
             """;
         cmd.ExecuteNonQuery();
+
+        using var verCmd = conn.CreateCommand();
+        verCmd.CommandText = "PRAGMA user_version;";
+        int version = Convert.ToInt32(verCmd.ExecuteScalar());
+        if (version < 2)
+        {
+            MigratePathsToRelative(conn);
+            using var setVer = conn.CreateCommand();
+            setVer.CommandText = "PRAGMA user_version = 2;";
+            setVer.ExecuteNonQuery();
+        }
+    }
+
+    void MigratePathsToRelative(SqliteConnection conn)
+    {
+        using var tx = conn.BeginTransaction();
+
+        // 1. 快速批量剥离当前图库目录前缀
+        using (var bulk = conn.CreateCommand())
+        {
+            bulk.Transaction = tx;
+            bulk.CommandText = """
+                UPDATE media
+                SET local_path = REPLACE(SUBSTR(local_path, $len + 1), '/', '\')
+                WHERE local_path IS NOT NULL
+                  AND LOWER(SUBSTR(local_path, 1, $len)) = LOWER($prefix);
+                """;
+            bulk.Parameters.AddWithValue("$len", dataFolderPrefix.Length);
+            bulk.Parameters.AddWithValue("$prefix", dataFolderPrefix);
+            bulk.ExecuteNonQuery();
+        }
+
+        // 2. 兜底处理已搬迁目录遗留的旧盘符/旧根目录绝对路径（按 \creator\ 截取相对路径）
+        List<(string Id, string RelPath)> remapped = [];
+        using (var select = conn.CreateCommand())
+        {
+            select.Transaction = tx;
+            select.CommandText = """
+                SELECT id, creator, local_path FROM media
+                WHERE local_path IS NOT NULL AND (local_path LIKE '_:\%' OR local_path LIKE '_:/%' OR local_path LIKE '\\%');
+                """;
+            using var reader = select.ExecuteReader();
+            while (reader.Read())
+            {
+                string id = reader.GetString(0);
+                string creator = reader.GetString(1);
+                string oldPath = reader.GetString(2).Replace('/', '\\');
+                string marker = "\\" + creator + "\\";
+                int idx = oldPath.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
+                if (idx >= 0)
+                    remapped.Add((id, oldPath[(idx + 1)..]));
+            }
+        }
+
+        if (remapped.Count > 0)
+        {
+            using var upd = conn.CreateCommand();
+            upd.Transaction = tx;
+            upd.CommandText = "UPDATE media SET local_path = $p WHERE id = $id;";
+            var pPath = upd.Parameters.Add("$p", SqliteType.Text);
+            var pId = upd.Parameters.Add("$id", SqliteType.Text);
+            foreach (var (id, rel) in remapped)
+            {
+                pPath.Value = rel;
+                pId.Value = id;
+                upd.ExecuteNonQuery();
+            }
+        }
+
+        tx.Commit();
     }
 
     public bool IsEmpty()
@@ -203,7 +303,7 @@ internal sealed class CivitaiDb
                     string parent = System.IO.Path.GetFileName(System.IO.Path.GetDirectoryName(file)!) ?? "Normal";
                     if (parent.Equals(username, StringComparison.OrdinalIgnoreCase)) parent = "Normal";
                     string mtype = ext.Equals(".mp4", StringComparison.OrdinalIgnoreCase) ? "video" : "image";
-                    localMap[id] = (file, parent, mtype);
+                    localMap[id] = (ToRelativePath(file), parent, mtype);
                     fileCount++;
                 }
             }
@@ -411,7 +511,7 @@ internal sealed class CivitaiDb
         using var conn = Open();
         using var cmd = conn.CreateCommand();
         cmd.CommandText = "UPDATE media SET local_path = $p WHERE id = $id;";
-        cmd.Parameters.AddWithValue("$p", localPath);
+        cmd.Parameters.AddWithValue("$p", ToRelativePath(localPath));
         cmd.Parameters.AddWithValue("$id", id);
         cmd.ExecuteNonQuery();
     }
@@ -419,9 +519,11 @@ internal sealed class CivitaiDb
     public void MarkIgnoredByPath(string localPath)
     {
         string id = System.IO.Path.GetFileNameWithoutExtension(localPath);
+        string rel = ToRelativePath(localPath);
         using var conn = Open();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = "UPDATE media SET ignored = 1, local_path = NULL WHERE local_path = $p OR id = $id;";
+        cmd.CommandText = "UPDATE media SET ignored = 1, local_path = NULL WHERE local_path = $rel OR local_path = $p OR id = $id;";
+        cmd.Parameters.AddWithValue("$rel", rel);
         cmd.Parameters.AddWithValue("$p", localPath);
         cmd.Parameters.AddWithValue("$id", id);
         cmd.ExecuteNonQuery();
@@ -465,9 +567,10 @@ internal sealed class CivitaiDb
         using var reader = cmd.ExecuteReader();
         while (reader.Read())
         {
-            string p = reader.GetString(0);
+            string creator = reader.GetString(1);
+            string p = ToFullPath(reader.GetString(0), creator);
             if (ImageOnlyExts.Contains(System.IO.Path.GetExtension(p)))
-                list.Add((p, reader.GetString(1)));
+                list.Add((p, creator));
         }
         return list;
     }
@@ -493,7 +596,7 @@ internal sealed class CivitaiDb
         while (reader.Read())
         {
             string creator = reader.GetString(0);
-            string path = reader.GetString(1);
+            string path = ToFullPath(reader.GetString(1), creator);
             if (!ImageOnlyExts.Contains(System.IO.Path.GetExtension(path))) continue;
             if (!map.TryGetValue(creator, out var list))
             {
