@@ -76,11 +76,14 @@
 
      <Border DockPanel.Dock="Top" Style="{StaticResource Sheet}" Padding="16,12" Margin="0,0,0,14">
       <DockPanel>
-       <Button x:Name="BatchSyncButton" DockPanel.Dock="Right" Click="SyncFilteredCreators" Content="⚡ 批量追更" Padding="14,8" Margin="8,0,0,0" ToolTip="按当前筛选列表依次快速追更（建议先切到 ★ 特别关注）"/>
+       <Button x:Name="BatchSyncButton" DockPanel.Dock="Right" Click="SyncFilteredCreators" Content="⚡ 批量追更" Padding="14,8" Margin="8,0,0,0" ToolTip="按当前筛选列表依次快速追更（建议先按星级筛选）"/>
        <Button x:Name="RefreshButton" DockPanel.Dock="Right" Click="RefreshFollowing" Style="{StaticResource Main}" Content="刷新关注列表" Padding="14,8" Margin="10,0,0,0"/>
-       <ComboBox x:Name="FilterBox" DockPanel.Dock="Right" Width="124" Padding="8,6" SelectedIndex="0" Margin="10,0,0,0" SelectionChanged="FilterChanged">
+       <ComboBox x:Name="FilterBox" DockPanel.Dock="Right" Width="142" Padding="8,6" SelectedIndex="0" Margin="10,0,0,0" SelectionChanged="FilterChanged">
         <ComboBoxItem>全部画师</ComboBoxItem>
-        <ComboBoxItem>★ 特别关注</ComboBoxItem>
+        <ComboBoxItem>★ 已评星 (1~5星)</ComboBoxItem>
+        <ComboBoxItem>★★★★★ 5星</ComboBoxItem>
+        <ComboBoxItem>★★★★ 4星及以上</ComboBoxItem>
+        <ComboBoxItem>★★★ 3星及以上</ComboBoxItem>
         <ComboBoxItem>本地已有图</ComboBoxItem>
        </ComboBox>
        <Grid>
@@ -128,13 +131,21 @@
                <Button Content="主页 ↗" Click="OpenProfile" Tag="{Binding Username}" Style="{StaticResource Link}" Padding="7,5"/>
                <Button Content="目录" Click="OpenCreatorFolder" Tag="{Binding LocalFolder}" Visibility="{Binding FolderVisibility}" Padding="9,5" Margin="4,0,0,0"/>
               </StackPanel>
-              <Button DockPanel.Dock="Left" Click="ToggleStar" Tag="{Binding Username}" Content="{Binding StarGlyph}" Foreground="{Binding StarBrush}" Background="Transparent" FontSize="16" Padding="6,4" Margin="0,0,8,0" ToolTip="置顶特别关注"/>
               <StackPanel VerticalAlignment="Center">
-               <TextBlock Text="{Binding Username}" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+               <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock Text="{Binding Username}" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" ToolTip="点击评星（1~5 星），再次点击当前星级可取消">
+                 <Button Content="{Binding Star1Glyph}" Foreground="{Binding Star1Brush}" Tag="1" Click="RateCreator" Background="Transparent" BorderThickness="0" Padding="2,0" FontSize="14" Cursor="Hand"/>
+                 <Button Content="{Binding Star2Glyph}" Foreground="{Binding Star2Brush}" Tag="2" Click="RateCreator" Background="Transparent" BorderThickness="0" Padding="2,0" FontSize="14" Cursor="Hand"/>
+                 <Button Content="{Binding Star3Glyph}" Foreground="{Binding Star3Brush}" Tag="3" Click="RateCreator" Background="Transparent" BorderThickness="0" Padding="2,0" FontSize="14" Cursor="Hand"/>
+                 <Button Content="{Binding Star4Glyph}" Foreground="{Binding Star4Brush}" Tag="4" Click="RateCreator" Background="Transparent" BorderThickness="0" Padding="2,0" FontSize="14" Cursor="Hand"/>
+                 <Button Content="{Binding Star5Glyph}" Foreground="{Binding Star5Brush}" Tag="5" Click="RateCreator" Background="Transparent" BorderThickness="0" Padding="2,0" FontSize="14" Cursor="Hand"/>
+                </StackPanel>
+               </StackPanel>
                <TextBlock Text="{Binding Detail}" Style="{StaticResource Minor}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
               </StackPanel>
              </DockPanel>
-             <ItemsControl ItemsSource="{Binding Previews}" Visibility="{Binding PreviewVisibility}" Margin="36,8,0,2">
+             <ItemsControl ItemsSource="{Binding Previews}" Visibility="{Binding PreviewVisibility}" Margin="0,8,0,2">
               <ItemsControl.ItemsPanel>
                <ItemsPanelTemplate>
                 <StackPanel Orientation="Horizontal"/>

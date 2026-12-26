@@ -30,15 +30,27 @@ public partial class CivitaiWindow : Window
 
     sealed class CreatorRow : INotifyPropertyChanged
     {
+        static readonly Brush GoldBrush = CreateFrozenBrush(Color.FromRgb(250, 173, 20));
+        static Brush Muted => (Brush)Application.Current.FindResource("MutedBrush");
+        static Brush CreateFrozenBrush(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
+
         public required string Username { get; init; }
         public required string Detail { get; init; }
-        public required bool Starred { get; init; }
+        public required int Rating { get; init; }
         public required int FileCount { get; init; }
         public required string LocalFolder { get; init; }
         public required List<string> LocalPreviewPaths { get; init; }
         public ObservableCollection<PreviewThumb> Previews { get; } = [];
-        public string StarGlyph => Starred ? "★" : "☆";
-        public Brush StarBrush => Starred ? new SolidColorBrush(Color.FromRgb(250, 173, 20)) : (Brush)Application.Current.FindResource("MutedBrush");
+        public string Star1Glyph => Rating >= 1 ? "★" : "☆";
+        public string Star2Glyph => Rating >= 2 ? "★" : "☆";
+        public string Star3Glyph => Rating >= 3 ? "★" : "☆";
+        public string Star4Glyph => Rating >= 4 ? "★" : "☆";
+        public string Star5Glyph => Rating >= 5 ? "★" : "☆";
+        public Brush Star1Brush => Rating >= 1 ? GoldBrush : Muted;
+        public Brush Star2Brush => Rating >= 2 ? GoldBrush : Muted;
+        public Brush Star3Brush => Rating >= 3 ? GoldBrush : Muted;
+        public Brush Star4Brush => Rating >= 4 ? GoldBrush : Muted;
+        public Brush Star5Brush => Rating >= 5 ? GoldBrush : Muted;
         public Visibility FolderVisibility => string.IsNullOrEmpty(LocalFolder) ? Visibility.Collapsed : Visibility.Visible;
         public Visibility PreviewVisibility => Previews.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
@@ -61,6 +73,7 @@ public partial class CivitaiWindow : Window
     List<CivitaiCreator> creators = [];
     Dictionary<string, DbCreatorSummary> dbSummaries = new(StringComparer.OrdinalIgnoreCase);
     Dictionary<string, List<string>> dbPreviews = new(StringComparer.OrdinalIgnoreCase);
+    Dictionary<string, int> creatorRatings = new(StringComparer.OrdinalIgnoreCase);
     HttpClient? previewHttp;
     CivitaiDb? db;
     CancellationTokenSource? fetching;
@@ -182,11 +195,23 @@ public partial class CivitaiWindow : Window
         {
             (int Creators, int Records, int Files)? imported = null;
             if (needImport) imported = activeDb.ImportLegacyFolder();
-            return (imported, activeDb.GetCreatorSummaries(), activeDb.GetCreatorPreviewPaths(MaxPreviewsPerCreator));
+            var ratings = activeDb.GetCreatorRatings();
+            // 一次性把旧版 preferences.json 里的特别关注迁移为 5 星写入 flybox.db
+            if (ratings.Count == 0 && options.Starred is { Count: > 0 })
+            {
+                foreach (var s in options.Starred)
+                {
+                    if (string.IsNullOrWhiteSpace(s)) continue;
+                    activeDb.SetCreatorRating(s, 5);
+                    ratings[s] = 5;
+                }
+            }
+            return (imported, activeDb.GetCreatorSummaries(), activeDb.GetCreatorPreviewPaths(MaxPreviewsPerCreator), ratings);
         });
         if (lifetime.IsCancellationRequested) return;
         dbSummaries = result.Item2;
         dbPreviews = result.Item3;
+        creatorRatings = result.Item4;
         if (result.imported is { } imp && (imp.Records > 0 || forceImport))
             Status.Text = $"flybox.db 索引就绪：导入 {imp.Creators} 位画师、{imp.Records} 条记录、{imp.Files} 份本地媒体。";
         UpdateSidebar();
@@ -198,7 +223,6 @@ public partial class CivitaiWindow : Window
         if (CreatorList == null) return;
         string query = SearchBox?.Text?.Trim() ?? "";
         int filter = FilterBox?.SelectedIndex ?? 0;
-        var starred = new HashSet<string>(options.Starred ?? [], StringComparer.OrdinalIgnoreCase);
 
         var rows = creators.Select(c =>
         {
@@ -206,6 +230,7 @@ public partial class CivitaiWindow : Window
             int files = st?.FileCount ?? 0;
             int total = st?.TotalCount ?? 0;
             int ignored = st?.IgnoredCount ?? 0;
+            creatorRatings.TryGetValue(c.Username, out int rating);
             string detail = files > 0
                 ? $"本地 {files} 份" + (total > 0 ? $"   ·   记录 {total}" : "") + (ignored > 0 ? $"   ·   忽略 {ignored}" : "")
                 : (total > 0 ? $"本地 0 份   ·   记录 {total}" : "本地尚未下载");
@@ -216,7 +241,7 @@ public partial class CivitaiWindow : Window
             {
                 Username = c.Username,
                 Detail = detail,
-                Starred = starred.Contains(c.Username),
+                Rating = rating,
                 FileCount = files,
                 LocalFolder = Directory.Exists(creatorDir) ? creatorDir : "",
                 LocalPreviewPaths = localPaths ?? []
@@ -228,13 +253,18 @@ public partial class CivitaiWindow : Window
 
         if (query.Length > 0)
             rows = rows.Where(r => r.Username.Contains(query, StringComparison.OrdinalIgnoreCase));
-        if (filter == 1)
-            rows = rows.Where(r => r.Starred);
-        else if (filter == 2)
-            rows = rows.Where(r => r.FileCount > 0);
+        rows = filter switch
+        {
+            1 => rows.Where(r => r.Rating > 0),
+            2 => rows.Where(r => r.Rating >= 5),
+            3 => rows.Where(r => r.Rating >= 4),
+            4 => rows.Where(r => r.Rating >= 3),
+            5 => rows.Where(r => r.FileCount > 0),
+            _ => rows
+        };
 
         var list = rows
-            .OrderByDescending(r => r.Starred)
+            .OrderByDescending(r => r.Rating)
             .ThenByDescending(r => r.FileCount > 0)
             .ThenBy(r => r.Username, StringComparer.OrdinalIgnoreCase)
             .ToList();
@@ -251,7 +281,8 @@ public partial class CivitaiWindow : Window
         }
         CountLabel.Text = creators.Count > 0 ? $"关注的画师   ·   {list.Count} / {creators.Count}" : "关注的画师";
         int downloadedCreators = creators.Count(c => dbSummaries.TryGetValue(c.Username, out var s) && s.FileCount > 0);
-        StatsBadge.Text = creators.Count > 0 ? $"本地已有图 {downloadedCreators} 位   ·   ★ {starred.Count} 位" : "";
+        int ratedCreators = creators.Count(c => creatorRatings.TryGetValue(c.Username, out var rv) && rv > 0);
+        StatsBadge.Text = creators.Count > 0 ? $"本地已有图 {downloadedCreators} 位   ·   ★ 已评星 {ratedCreators} 位" : "";
     }
 
     void SearchChanged(object sender, TextChangedEventArgs e) => RefreshList();
@@ -553,14 +584,24 @@ public partial class CivitaiWindow : Window
         await ReloadLocalStatsAsync(forceImport: true);
     }
 
-    void ToggleStar(object sender, RoutedEventArgs e)
+    void RateCreator(object sender, RoutedEventArgs e)
     {
-        if (((Button)sender).Tag is not string name || string.IsNullOrWhiteSpace(name)) return;
+        if (sender is not Button btn || btn.DataContext is not CreatorRow row) return;
+        if (!int.TryParse(btn.Tag?.ToString(), out int clicked) || clicked is < 1 or > 5) return;
+        int next = row.Rating == clicked ? 0 : clicked;
+        if (next > 0) creatorRatings[row.Username] = next;
+        else creatorRatings.Remove(row.Username);
+
+        EnsureDb()?.SetCreatorRating(row.Username, next);
+
+        // 同步维护旧 Starred 字段以防尚未配置图库目录时丢失
         options.Starred ??= [];
-        int idx = options.Starred.FindIndex(s => s.Equals(name, StringComparison.OrdinalIgnoreCase));
-        if (idx >= 0) options.Starred.RemoveAt(idx);
-        else options.Starred.Add(name);
+        int idx = options.Starred.FindIndex(s => s.Equals(row.Username, StringComparison.OrdinalIgnoreCase));
+        if (next > 0 && idx < 0) options.Starred.Add(row.Username);
+        else if (next == 0 && idx >= 0) options.Starred.RemoveAt(idx);
         app.Save();
+
+        Status.Text = next > 0 ? $"已将 {row.Username} 设为 {next} 星。" : $"已清除 {row.Username} 的星级。";
         RefreshList();
     }
 

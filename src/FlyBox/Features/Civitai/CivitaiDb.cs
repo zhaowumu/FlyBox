@@ -113,6 +113,7 @@ internal sealed class CivitaiDb
                 civitai_id INTEGER DEFAULT 0,
                 is_following INTEGER DEFAULT 0,
                 is_starred INTEGER DEFAULT 0,
+                rating INTEGER DEFAULT 0,
                 sync_cursor TEXT,
                 last_sync_at TEXT,
                 note TEXT DEFAULT ''
@@ -197,6 +198,12 @@ internal sealed class CivitaiDb
         {
             MigrateSchemaV3(conn);
             SetUserVersion(conn, 3);
+            version = 3;
+        }
+        if (version < 4)
+        {
+            MigrateSchemaV4(conn);
+            SetUserVersion(conn, 4);
         }
     }
 
@@ -266,6 +273,22 @@ internal sealed class CivitaiDb
                 ELSE 1
             END
             WHERE browsing_level IS NULL OR browsing_level = 0;
+            """;
+        cmd.ExecuteNonQuery();
+        tx.Commit();
+    }
+
+    static void MigrateSchemaV4(SqliteConnection conn)
+    {
+        var creatorCols = GetTableColumns(conn, "creators");
+        EnsureColumn(conn, creatorCols, "creators", "rating", "INTEGER DEFAULT 0");
+
+        using var tx = conn.BeginTransaction();
+        using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = """
+            UPDATE creators SET rating = 5 WHERE (rating IS NULL OR rating = 0) AND is_starred > 0;
+            CREATE INDEX IF NOT EXISTS idx_creators_rating ON creators(rating);
             """;
         cmd.ExecuteNonQuery();
         tx.Commit();
@@ -539,6 +562,33 @@ internal sealed class CivitaiDb
             map[creator] = new(files, total, ignored, syncAt);
         }
         return map;
+    }
+
+    public Dictionary<string, int> GetCreatorRatings()
+    {
+        Dictionary<string, int> map = new(StringComparer.OrdinalIgnoreCase);
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT username, rating FROM creators WHERE rating > 0;";
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+            map[reader.GetString(0)] = reader.GetInt32(1);
+        return map;
+    }
+
+    public void SetCreatorRating(string username, int rating)
+    {
+        rating = Math.Clamp(rating, 0, 5);
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO creators (username, rating, is_starred) VALUES ($u, $r, $s)
+            ON CONFLICT(username) DO UPDATE SET rating = excluded.rating, is_starred = excluded.is_starred;
+            """;
+        cmd.Parameters.AddWithValue("$u", username);
+        cmd.Parameters.AddWithValue("$r", rating);
+        cmd.Parameters.AddWithValue("$s", rating > 0 ? 1 : 0);
+        cmd.ExecuteNonQuery();
     }
 
     public HashSet<string> GetCreatorKnownIds(string creator)
