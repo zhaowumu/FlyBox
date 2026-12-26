@@ -471,4 +471,38 @@ internal sealed class CivitaiDb
         }
         return list;
     }
+
+    public Dictionary<string, List<string>> GetCreatorPreviewPaths(int maxPerCreator = 4)
+    {
+        Dictionary<string, List<string>> map = new(StringComparer.OrdinalIgnoreCase);
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT creator, local_path FROM (
+                SELECT creator, local_path,
+                       ROW_NUMBER() OVER (PARTITION BY creator ORDER BY created_at DESC, id DESC) AS rn
+                FROM media
+                WHERE ignored = 0
+                  AND local_path IS NOT NULL AND local_path <> ''
+                  AND (media_type IS NULL OR media_type <> 'video')
+            )
+            WHERE rn <= $limit;
+            """;
+        cmd.Parameters.AddWithValue("$limit", maxPerCreator + 4);
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            string creator = reader.GetString(0);
+            string path = reader.GetString(1);
+            if (!ImageOnlyExts.Contains(System.IO.Path.GetExtension(path))) continue;
+            if (!map.TryGetValue(creator, out var list))
+            {
+                list = [];
+                map[creator] = list;
+            }
+            if (list.Count < maxPerCreator && File.Exists(path))
+                list.Add(path);
+        }
+        return map;
+    }
 }

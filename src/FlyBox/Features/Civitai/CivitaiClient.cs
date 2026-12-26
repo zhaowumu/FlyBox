@@ -6,19 +6,21 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
 namespace FlyBox;
 
 internal sealed record CivitaiCreator(long Id, string Username, string? AvatarId = null);
+internal sealed record CivitaiPreviewItem(string ThumbUrl, string FullUrl);
 
 internal sealed class CivitaiClient(MediaOptions network)
 {
     public const string BaseHost = "https://civitai.red";
     const string UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
-    HttpClient CreateHttp(string apiKey, string? referer = null)
+    internal HttpClient CreateHttp(string apiKey, string? referer = null)
     {
         var target = new Uri(BaseHost);
         IWebProxy? proxy = null;
@@ -154,6 +156,41 @@ internal sealed class CivitaiClient(MediaOptions network)
         }
 
         return unique.Values.OrderBy(c => c.Username, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    public async Task<List<CivitaiPreviewItem>> FetchCreatorPreviewUrlsAsync(
+        HttpClient client, string username, int limit, CancellationToken ct)
+    {
+        var url = $"{BaseHost}/api/v1/images?username={Uri.EscapeDataString(username.Trim())}&limit={limit + 4}&nsfw=X&browsingLevel=31&period=AllTime&sort=Newest";
+        string body = await GetWithRetryAsync(client, url, ct);
+        using var doc = JsonDocument.Parse(body);
+        var root = doc.RootElement;
+        List<CivitaiPreviewItem> list = [];
+        if (!root.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array)
+            return list;
+
+        foreach (var item in items.EnumerateArray())
+        {
+            if (list.Count >= limit) break;
+            string type = item.TryGetProperty("type", out var tEl) ? tEl.GetString() ?? "image" : "image";
+            if (type.Equals("video", StringComparison.OrdinalIgnoreCase)) continue;
+            string imgUrl = item.TryGetProperty("url", out var uEl) ? uEl.GetString() ?? "" : "";
+            if (string.IsNullOrWhiteSpace(imgUrl)) continue;
+            if (imgUrl.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase) ||
+                imgUrl.EndsWith(".webm", StringComparison.OrdinalIgnoreCase))
+                continue;
+            list.Add(new(ToThumbnailUrl(imgUrl, 256), imgUrl));
+        }
+        return list;
+    }
+
+    static string ToThumbnailUrl(string url, int width)
+    {
+        if (Regex.IsMatch(url, @"/width=\d+/", RegexOptions.IgnoreCase))
+            return Regex.Replace(url, @"/width=\d+/", $"/width={width}/", RegexOptions.IgnoreCase);
+        if (Regex.IsMatch(url, @"/original=true/", RegexOptions.IgnoreCase))
+            return Regex.Replace(url, @"/original=true/", $"/width={width}/", RegexOptions.IgnoreCase);
+        return url;
     }
 
     static async Task<string> GetWithRetryAsync(HttpClient client, string url, CancellationToken ct)

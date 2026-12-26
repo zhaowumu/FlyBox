@@ -1,35 +1,67 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 
 namespace FlyBox;
 
 public partial class CivitaiWindow : Window
 {
-    sealed class CreatorRow
+    const int MaxPreviewsPerCreator = 4;
+
+    sealed class PreviewThumb
+    {
+        public required ImageSource Image { get; init; }
+        public required string OpenTarget { get; init; }
+        public required string Tooltip { get; init; }
+    }
+
+    sealed class CreatorRow : INotifyPropertyChanged
     {
         public required string Username { get; init; }
         public required string Detail { get; init; }
         public required bool Starred { get; init; }
         public required int FileCount { get; init; }
         public required string LocalFolder { get; init; }
+        public required List<string> LocalPreviewPaths { get; init; }
+        public ObservableCollection<PreviewThumb> Previews { get; } = [];
         public string StarGlyph => Starred ? "★" : "☆";
         public Brush StarBrush => Starred ? new SolidColorBrush(Color.FromRgb(250, 173, 20)) : (Brush)Application.Current.FindResource("MutedBrush");
         public Visibility FolderVisibility => string.IsNullOrEmpty(LocalFolder) ? Visibility.Collapsed : Visibility.Visible;
+        public Visibility PreviewVisibility => Previews.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        public event PropertyChangedEventHandler? PropertyChanged;
+
+        public void SetPreviews(IEnumerable<PreviewThumb> items)
+        {
+            Previews.Clear();
+            foreach (var item in items) Previews.Add(item);
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(PreviewVisibility)));
+        }
     }
 
     readonly App app;
     readonly CivitaiOptions options;
     readonly CancellationTokenSource lifetime = new();
+    readonly ConcurrentDictionary<string, List<PreviewThumb>> previewCache = new(StringComparer.OrdinalIgnoreCase);
+    readonly ConcurrentDictionary<string, byte> previewInFlight = new(StringComparer.OrdinalIgnoreCase);
+    readonly SemaphoreSlim onlinePreviewGate = new(3, 3);
     List<CivitaiCreator> creators = [];
     Dictionary<string, DbCreatorSummary> dbSummaries = new(StringComparer.OrdinalIgnoreCase);
+    Dictionary<string, List<string>> dbPreviews = new(StringComparer.OrdinalIgnoreCase);
+    HttpClient? previewHttp;
     CivitaiDb? db;
     CancellationTokenSource? fetching;
     CancellationTokenSource? syncing;
@@ -82,6 +114,8 @@ public partial class CivitaiWindow : Window
         lifetime.Cancel();
         fetching?.Cancel();
         syncing?.Cancel();
+        previewHttp?.Dispose();
+        previewHttp = null;
     }
 
     void Navigate(object sender, RoutedEventArgs e)
@@ -132,6 +166,7 @@ public partial class CivitaiWindow : Window
         if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder))
         {
             dbSummaries = new(StringComparer.OrdinalIgnoreCase);
+            dbPreviews = new(StringComparer.OrdinalIgnoreCase);
             UpdateSidebar();
             RefreshList();
             return;
@@ -147,10 +182,11 @@ public partial class CivitaiWindow : Window
         {
             (int Creators, int Records, int Files)? imported = null;
             if (needImport) imported = activeDb.ImportLegacyFolder();
-            return (imported, activeDb.GetCreatorSummaries());
+            return (imported, activeDb.GetCreatorSummaries(), activeDb.GetCreatorPreviewPaths(MaxPreviewsPerCreator));
         });
         if (lifetime.IsCancellationRequested) return;
         dbSummaries = result.Item2;
+        dbPreviews = result.Item3;
         if (result.imported is { } imp && (imp.Records > 0 || forceImport))
             Status.Text = $"flybox.db 索引就绪：导入 {imp.Creators} 位画师、{imp.Records} 条记录、{imp.Files} 份本地媒体。";
         UpdateSidebar();
@@ -175,14 +211,19 @@ public partial class CivitaiWindow : Window
                 : (total > 0 ? $"本地 0 份   ·   记录 {total}" : "本地尚未下载");
             if (!string.IsNullOrWhiteSpace(st?.LastSyncAt)) detail += $"   ·   更新 {st.LastSyncAt}";
             string creatorDir = string.IsNullOrWhiteSpace(options.DataFolder) ? "" : Path.Combine(options.DataFolder, c.Username);
-            return new CreatorRow
+            dbPreviews.TryGetValue(c.Username, out var localPaths);
+            var row = new CreatorRow
             {
                 Username = c.Username,
                 Detail = detail,
                 Starred = starred.Contains(c.Username),
                 FileCount = files,
-                LocalFolder = Directory.Exists(creatorDir) ? creatorDir : ""
+                LocalFolder = Directory.Exists(creatorDir) ? creatorDir : "",
+                LocalPreviewPaths = localPaths ?? []
             };
+            if (previewCache.TryGetValue(c.Username, out var cached) && cached.Count > 0)
+                row.SetPreviews(cached);
+            return row;
         });
 
         if (query.Length > 0)
@@ -215,6 +256,153 @@ public partial class CivitaiWindow : Window
 
     void SearchChanged(object sender, TextChangedEventArgs e) => RefreshList();
     void FilterChanged(object sender, SelectionChangedEventArgs e) => RefreshList();
+
+    void CreatorRowLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement fe && fe.DataContext is CreatorRow row)
+            _ = LoadRowPreviewsAsync(fe, row);
+    }
+
+    void CreatorRowDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (sender is FrameworkElement fe && fe.IsLoaded && e.NewValue is CreatorRow row)
+            _ = LoadRowPreviewsAsync(fe, row);
+    }
+
+    async Task LoadRowPreviewsAsync(FrameworkElement fe, CreatorRow row)
+    {
+        if (lifetime.IsCancellationRequested) return;
+        string username = row.Username;
+
+        if (previewCache.TryGetValue(username, out var cached))
+        {
+            if (cached.Count > 0 && row.Previews.Count == 0)
+                row.SetPreviews(cached);
+            return;
+        }
+
+        if (!previewInFlight.TryAdd(username, 0)) return;
+        try
+        {
+            if (row.LocalPreviewPaths.Count > 0)
+            {
+                var paths = row.LocalPreviewPaths.ToArray();
+                var thumbs = await Task.Run(() => LoadLocalThumbnails(paths), lifetime.Token);
+                previewCache[username] = thumbs;
+                if (!lifetime.IsCancellationRequested && thumbs.Count > 0)
+                    row.SetPreviews(thumbs);
+                return;
+            }
+
+            // 本地尚未下载的画师：等 150ms 确认仍在可视区内再按限流拉取在线缩略图
+            await Task.Delay(150, lifetime.Token);
+            if (!fe.IsLoaded || !ReferenceEquals(fe.DataContext, row)) return;
+
+            await onlinePreviewGate.WaitAsync(lifetime.Token);
+            try
+            {
+                if (!fe.IsLoaded || !ReferenceEquals(fe.DataContext, row)) return;
+                if (previewCache.TryGetValue(username, out var again))
+                {
+                    if (again.Count > 0) row.SetPreviews(again);
+                    return;
+                }
+
+                var client = new CivitaiClient(app.Settings.Media);
+                previewHttp ??= client.CreateHttp(options.ApiKey);
+                var items = await client.FetchCreatorPreviewUrlsAsync(previewHttp, username, MaxPreviewsPerCreator, lifetime.Token);
+                List<PreviewThumb> thumbs = [];
+                foreach (var item in items)
+                {
+                    if (lifetime.IsCancellationRequested) break;
+                    try
+                    {
+                        var bytes = await previewHttp.GetByteArrayAsync(item.ThumbUrl, lifetime.Token);
+                        var bmp = DecodeThumbnailBytes(bytes);
+                        if (bmp != null)
+                        {
+                            thumbs.Add(new PreviewThumb
+                            {
+                                Image = bmp,
+                                OpenTarget = item.FullUrl,
+                                Tooltip = $"{username} · 在线预览（点击查看原图）"
+                            });
+                        }
+                    }
+                    catch { }
+                }
+                previewCache[username] = thumbs;
+                if (!lifetime.IsCancellationRequested && thumbs.Count > 0 &&
+                    fe.DataContext is CreatorRow current && current.Username.Equals(username, StringComparison.OrdinalIgnoreCase))
+                    current.SetPreviews(thumbs);
+            }
+            finally
+            {
+                onlinePreviewGate.Release();
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch { }
+        finally
+        {
+            previewInFlight.TryRemove(username, out _);
+        }
+    }
+
+    static List<PreviewThumb> LoadLocalThumbnails(string[] paths)
+    {
+        List<PreviewThumb> list = [];
+        foreach (var path in paths)
+        {
+            try
+            {
+                if (!File.Exists(path)) continue;
+                var bmp = new BitmapImage();
+                bmp.BeginInit();
+                bmp.CacheOption = BitmapCacheOption.OnLoad;
+                bmp.DecodePixelWidth = 140;
+                bmp.UriSource = new Uri(path, UriKind.Absolute);
+                bmp.EndInit();
+                bmp.Freeze();
+                list.Add(new PreviewThumb
+                {
+                    Image = bmp,
+                    OpenTarget = path,
+                    Tooltip = $"本地图片：{Path.GetFileName(path)}（点击打开）"
+                });
+            }
+            catch { }
+        }
+        return list;
+    }
+
+    static BitmapImage? DecodeThumbnailBytes(byte[] bytes)
+    {
+        if (bytes.Length == 0) return null;
+        try
+        {
+            using var ms = new MemoryStream(bytes);
+            var bmp = new BitmapImage();
+            bmp.BeginInit();
+            bmp.CacheOption = BitmapCacheOption.OnLoad;
+            bmp.DecodePixelWidth = 140;
+            bmp.StreamSource = ms;
+            bmp.EndInit();
+            bmp.Freeze();
+            return bmp;
+        }
+        catch { return null; }
+    }
+
+    void PreviewThumbClick(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is FrameworkElement fe && fe.DataContext is PreviewThumb thumb && !string.IsNullOrWhiteSpace(thumb.OpenTarget))
+        {
+            e.Handled = true;
+            try { Process.Start(new ProcessStartInfo(thumb.OpenTarget) { UseShellExecute = true }); }
+            catch { Status.Text = "无法打开预览图片。"; }
+        }
+    }
 
     async void RefreshFollowing(object sender, RoutedEventArgs e)
     {
@@ -333,7 +521,8 @@ public partial class CivitaiWindow : Window
                 totalDl += dl;
                 totalFail += fail;
                 doneCreators++;
-                dbSummaries = await Task.Run(activeDb.GetCreatorSummaries);
+                previewCache.TryRemove(creator, out _);
+                (dbSummaries, dbPreviews) = await Task.Run(() => (activeDb.GetCreatorSummaries(), activeDb.GetCreatorPreviewPaths(MaxPreviewsPerCreator)));
                 UpdateSidebar();
                 RefreshList();
             }
@@ -352,7 +541,7 @@ public partial class CivitaiWindow : Window
             syncing = null;
             BatchSyncButton.Content = "⚡ 批量追更";
             SyncBar.Visibility = Visibility.Collapsed;
-            dbSummaries = await Task.Run(activeDb.GetCreatorSummaries);
+            (dbSummaries, dbPreviews) = await Task.Run(() => (activeDb.GetCreatorSummaries(), activeDb.GetCreatorPreviewPaths(MaxPreviewsPerCreator)));
             UpdateSidebar();
             RefreshList();
         }
@@ -440,6 +629,8 @@ public partial class CivitaiWindow : Window
     {
         options.ApiKey = ApiKeyBox.Text.Trim();
         options.Username = UsernameBox.Text.Trim();
+        previewHttp?.Dispose();
+        previewHttp = null;
         app.Save();
         SyncSettingsFields();
         Status.Text = "账号配置已保存。";
@@ -450,6 +641,7 @@ public partial class CivitaiWindow : Window
         var picker = new Microsoft.Win32.OpenFolderDialog { Title = "选择 Civitai 本地图库目录" };
         if (picker.ShowDialog(this) != true) return;
         options.DataFolder = picker.FolderName;
+        previewCache.Clear();
         app.Save();
         SyncSettingsFields();
         Status.Text = "已更新本地图库目录，正在扫描本地统计…";

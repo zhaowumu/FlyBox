@@ -119,20 +119,39 @@
         <ListBox x:Name="CreatorList" VirtualizingStackPanel.IsVirtualizing="True" VirtualizingStackPanel.VirtualizationMode="Recycling">
          <ListBox.ItemTemplate>
           <DataTemplate>
-           <Border BorderThickness="0,0,0,1" BorderBrush="{DynamicResource OutlineBrush}" Padding="6,11">
-            <DockPanel>
-             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
-              <Button Content="⚡ 追更" Click="QuickSyncCreator" Tag="{Binding Username}" Padding="10,5" Margin="0,0,6,0" ToolTip="从最新作品开始增量拉取并下载新图"/>
-              <Button Content="全量" Click="FullSyncCreator" Tag="{Binding Username}" Padding="9,5" Margin="0,0,6,0" ToolTip="全量同步并补齐该画师历史作品"/>
-              <Button Content="主页 ↗" Click="OpenProfile" Tag="{Binding Username}" Style="{StaticResource Link}" Padding="7,5"/>
-              <Button Content="目录" Click="OpenCreatorFolder" Tag="{Binding LocalFolder}" Visibility="{Binding FolderVisibility}" Padding="9,5" Margin="4,0,0,0"/>
-             </StackPanel>
-             <Button DockPanel.Dock="Left" Click="ToggleStar" Tag="{Binding Username}" Content="{Binding StarGlyph}" Foreground="{Binding StarBrush}" Background="Transparent" FontSize="16" Padding="6,4" Margin="0,0,8,0" ToolTip="置顶特别关注"/>
-             <StackPanel VerticalAlignment="Center">
-              <TextBlock Text="{Binding Username}" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-              <TextBlock Text="{Binding Detail}" Style="{StaticResource Minor}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
-             </StackPanel>
-            </DockPanel>
+           <Border BorderThickness="0,0,0,1" BorderBrush="{DynamicResource OutlineBrush}" Padding="6,11" Loaded="CreatorRowLoaded" DataContextChanged="CreatorRowDataContextChanged">
+            <StackPanel>
+             <DockPanel>
+              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+               <Button Content="⚡ 追更" Click="QuickSyncCreator" Tag="{Binding Username}" Padding="10,5" Margin="0,0,6,0" ToolTip="从最新作品开始增量拉取并下载新图"/>
+               <Button Content="全量" Click="FullSyncCreator" Tag="{Binding Username}" Padding="9,5" Margin="0,0,6,0" ToolTip="全量同步并补齐该画师历史作品"/>
+               <Button Content="主页 ↗" Click="OpenProfile" Tag="{Binding Username}" Style="{StaticResource Link}" Padding="7,5"/>
+               <Button Content="目录" Click="OpenCreatorFolder" Tag="{Binding LocalFolder}" Visibility="{Binding FolderVisibility}" Padding="9,5" Margin="4,0,0,0"/>
+              </StackPanel>
+              <Button DockPanel.Dock="Left" Click="ToggleStar" Tag="{Binding Username}" Content="{Binding StarGlyph}" Foreground="{Binding StarBrush}" Background="Transparent" FontSize="16" Padding="6,4" Margin="0,0,8,0" ToolTip="置顶特别关注"/>
+              <StackPanel VerticalAlignment="Center">
+               <TextBlock Text="{Binding Username}" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+               <TextBlock Text="{Binding Detail}" Style="{StaticResource Minor}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
+              </StackPanel>
+             </DockPanel>
+             <ItemsControl ItemsSource="{Binding Previews}" Visibility="{Binding PreviewVisibility}" Margin="36,8,0,2">
+              <ItemsControl.ItemsPanel>
+               <ItemsPanelTemplate>
+                <StackPanel Orientation="Horizontal"/>
+               </ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+               <DataTemplate>
+                <Border Width="68" Height="68" CornerRadius="7" Margin="0,0,8,0" ClipToBounds="True"
+                        BorderThickness="1" BorderBrush="{DynamicResource OutlineBrush}"
+                        Background="{DynamicResource NavBrush}" Cursor="Hand"
+                        MouseLeftButtonUp="PreviewThumbClick" ToolTip="{Binding Tooltip}">
+                 <Image Source="{Binding Image}" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="Fant"/>
+                </Border>
+               </DataTemplate>
+              </ItemsControl.ItemTemplate>
+             </ItemsControl>
+            </StackPanel>
            </Border>
           </DataTemplate>
          </ListBox.ItemTemplate>
