@@ -600,6 +600,22 @@ internal sealed class CivitaiDb
         cmd.ExecuteNonQuery();
     }
 
+    public List<string> GetAutoSyncCreators(int minRating)
+    {
+        List<string> list = [];
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT username FROM creators
+            WHERE rating >= $min AND (is_following = 1 OR civitai_id = 0)
+            ORDER BY rating DESC, username ASC;
+            """;
+        cmd.Parameters.AddWithValue("$min", Math.Clamp(minRating, 1, 5));
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read()) list.Add(reader.GetString(0));
+        return list;
+    }
+
     public HashSet<string> GetCreatorKnownIds(string creator)
     {
         HashSet<string> ids = new(StringComparer.OrdinalIgnoreCase);

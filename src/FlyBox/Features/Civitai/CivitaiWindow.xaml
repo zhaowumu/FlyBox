@@ -228,7 +228,7 @@
        </StackPanel>
       </Border>
 
-      <Border Style="{StaticResource Sheet}" Padding="20">
+      <Border Style="{StaticResource Sheet}" Padding="20" Margin="0,0,0,14">
        <StackPanel>
         <DockPanel>
          <Button x:Name="ReindexDbButton" DockPanel.Dock="Right" Click="ReindexDatabase" Content="重建 flybox.db 索引" Style="{StaticResource Link}" Padding="6,2"/>
@@ -239,6 +239,35 @@
          <TextBlock x:Name="DataFolderLabel" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,12,0"/>
         </DockPanel>
         <TextBlock Style="{StaticResource Minor}" Text="图片继续按原有「作者/分级/ID」目录保存；元数据、防重下忽略标记、评分和角色数据统一存在该目录的 flybox.db（SQLite）中。"/>
+       </StackPanel>
+      </Border>
+
+      <Border Style="{StaticResource Sheet}" Padding="20">
+       <StackPanel>
+        <DockPanel>
+         <Button x:Name="RunAutoSyncNowButton" DockPanel.Dock="Right" Click="RunAutoSyncNow" Content="立即后台追更" Padding="12,5"/>
+         <TextBlock Text="高星画师自动追更" Style="{StaticResource H2}" VerticalAlignment="Center"/>
+        </DockPanel>
+        <CheckBox x:Name="AutoSyncToggle" Margin="0,12,0,12" Content="启用后台定时自动追更（遵循关注列表中的底模过滤规则，跳过已屏蔽作品）" Foreground="{DynamicResource InkBrush}" Checked="AutoSyncSettingChanged" Unchecked="AutoSyncSettingChanged"/>
+        <Grid Margin="0,0,0,10">
+         <Grid.ColumnDefinitions><ColumnDefinition Width="95"/><ColumnDefinition Width="170"/><ColumnDefinition Width="24"/><ColumnDefinition Width="75"/><ColumnDefinition Width="150"/><ColumnDefinition/></Grid.ColumnDefinitions>
+         <TextBlock Text="自动追更范围" VerticalAlignment="Center"/>
+         <ComboBox x:Name="AutoSyncRatingBox" Grid.Column="1" Padding="8,5" SelectionChanged="AutoSyncSettingChanged">
+          <ComboBoxItem Tag="5">仅 5 星画师（推荐）</ComboBoxItem>
+          <ComboBoxItem Tag="4">4 星及以上</ComboBoxItem>
+          <ComboBoxItem Tag="3">3 星及以上</ComboBoxItem>
+          <ComboBoxItem Tag="1">所有已评星画师</ComboBoxItem>
+         </ComboBox>
+         <TextBlock Grid.Column="3" Text="检查间隔" VerticalAlignment="Center"/>
+         <ComboBox x:Name="AutoSyncIntervalBox" Grid.Column="4" Padding="8,5" SelectionChanged="AutoSyncSettingChanged">
+          <ComboBoxItem Tag="60">每 1 小时</ComboBoxItem>
+          <ComboBoxItem Tag="180">每 3 小时（推荐）</ComboBoxItem>
+          <ComboBoxItem Tag="360">每 6 小时</ComboBoxItem>
+          <ComboBoxItem Tag="720">每 12 小时</ComboBoxItem>
+          <ComboBoxItem Tag="1440">每 24 小时</ComboBoxItem>
+         </ComboBox>
+        </Grid>
+        <TextBlock x:Name="AutoSyncStatusLabel" Style="{StaticResource Minor}" Text="默认自动追更 5 星画师，FlyBox 常驻后台时自动运行，无需手动打开本窗口。"/>
        </StackPanel>
       </Border>
      </StackPanel>

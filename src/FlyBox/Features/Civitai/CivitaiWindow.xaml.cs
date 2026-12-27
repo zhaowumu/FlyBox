@@ -118,8 +118,25 @@ public partial class CivitaiWindow : Window
         SyncSettingsFields();
         FollowingTab.IsChecked = true;
         Closing += (_, e) => { if (!lifetime.IsCancellationRequested) { e.Cancel = true; Hide(); } };
+        if (app.CivitaiAutoSync != null)
+            app.CivitaiAutoSync.Completed += OnAutoSyncCompleted;
         _ = ReloadLocalStatsAsync();
     }
+
+    void OnAutoSyncCompleted(AutoSyncSummary summary) => Dispatcher.InvokeAsync(() =>
+    {
+        if (lifetime.IsCancellationRequested) return;
+        SyncAutoSyncControls();
+        if (summary.Downloaded > 0 || summary.Added > 0)
+        {
+            previewCache.Clear();
+            _ = ReloadLocalStatsAsync();
+        }
+        Status.Text = summary.Creators == 0
+            ? $"后台自动追更：暂无符合条件的 {Math.Clamp(options.AutoSyncMinRating, 1, 5)} 星画师。"
+            : $"后台自动追更完成（{summary.Creators} 位）：新增 {summary.Added} 条，下载 {summary.Downloaded} 份" +
+              (summary.Skipped > 0 ? $"，底模过滤跳过 {summary.Skipped} 份。" : "。");
+    });
 
     internal void Reveal()
     {
@@ -133,6 +150,8 @@ public partial class CivitaiWindow : Window
 
     internal void Terminate()
     {
+        if (app.CivitaiAutoSync != null)
+            app.CivitaiAutoSync.Completed -= OnAutoSyncCompleted;
         lifetime.Cancel();
         fetching?.Cancel();
         syncing?.Cancel();
@@ -163,7 +182,71 @@ public partial class CivitaiWindow : Window
         OpenDataButton.Visibility = !string.IsNullOrWhiteSpace(options.DataFolder) && Directory.Exists(options.DataFolder)
             ? Visibility.Visible : Visibility.Collapsed;
         SyncBaseModelBox();
+        SyncAutoSyncControls();
         UpdateSidebar();
+    }
+
+    void SyncAutoSyncControls()
+    {
+        if (AutoSyncToggle == null || AutoSyncRatingBox == null || AutoSyncIntervalBox == null) return;
+        syncingUi = true;
+        try
+        {
+            AutoSyncToggle.IsChecked = options.AutoSyncEnabled;
+            SelectComboByTag(AutoSyncRatingBox, Math.Clamp(options.AutoSyncMinRating, 1, 5).ToString(), 0);
+            SelectComboByTag(AutoSyncIntervalBox, Math.Clamp(options.AutoSyncIntervalMinutes, 60, 1440).ToString(), 1);
+            if (AutoSyncStatusLabel != null)
+            {
+                string last = string.IsNullOrWhiteSpace(options.LastAutoSyncAt) ? "尚未执行过后台追更" : $"上次后台追更：{options.LastAutoSyncAt}";
+                AutoSyncStatusLabel.Text = $"{last}   ·   FlyBox 常驻后台时会自动按间隔静默追更。";
+            }
+        }
+        finally { syncingUi = false; }
+    }
+
+    static void SelectComboByTag(ComboBox box, string tag, int fallbackIndex)
+    {
+        int found = fallbackIndex;
+        for (int i = 0; i < box.Items.Count; i++)
+        {
+            if (box.Items[i] is ComboBoxItem item && string.Equals(item.Tag?.ToString(), tag, StringComparison.OrdinalIgnoreCase))
+            {
+                found = i;
+                break;
+            }
+        }
+        box.SelectedIndex = found;
+    }
+
+    void AutoSyncSettingChanged(object sender, RoutedEventArgs e)
+    {
+        if (syncingUi || AutoSyncToggle == null || AutoSyncRatingBox == null || AutoSyncIntervalBox == null) return;
+        options.AutoSyncEnabled = AutoSyncToggle.IsChecked == true;
+        if (AutoSyncRatingBox.SelectedItem is ComboBoxItem rItem && int.TryParse(rItem.Tag?.ToString(), out int minRating))
+            options.AutoSyncMinRating = minRating;
+        if (AutoSyncIntervalBox.SelectedItem is ComboBoxItem iItem && int.TryParse(iItem.Tag?.ToString(), out int interval))
+            options.AutoSyncIntervalMinutes = interval;
+        app.Save();
+        Status.Text = options.AutoSyncEnabled
+            ? $"已启用后台自动追更：{options.AutoSyncMinRating} 星及以上画师，每 {options.AutoSyncIntervalMinutes / 60} 小时检查一次。"
+            : "已关闭高星画师后台自动追更。";
+    }
+
+    async void RunAutoSyncNow(object sender, RoutedEventArgs e)
+    {
+        var svc = app.CivitaiAutoSync;
+        if (svc == null) return;
+        if (svc.Running || Busy) { Status.Text = "当前已有同步任务正在运行，请稍候。"; return; }
+        RunAutoSyncNowButton.IsEnabled = false;
+        Status.Text = $"正在后台追更 {Math.Clamp(options.AutoSyncMinRating, 1, 5)} 星及以上画师…";
+        try
+        {
+            await svc.RunOnceAsync(manual: true, lifetime.Token);
+        }
+        finally
+        {
+            RunAutoSyncNowButton.IsEnabled = true;
+        }
     }
 
     void SyncBaseModelBox()

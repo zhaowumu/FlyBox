@@ -25,6 +25,7 @@ public partial class App : Application
     internal bool CanRestart(bool automatic)=>!capturing && !Dispatcher.HasShutdownStarted && !Components.Installing &&
         recorder?.Active!=true && recorder?.IsVisible!=true && recorder?.InstallButton.IsEnabled!=false &&
         media?.BlocksRestart!=true && media?.IsVisible!=true && civitai?.IsVisible!=true && civitai?.Busy!=true &&
+        CivitaiAutoSync?.Running!=true &&
         cutout?.IsVisible!=true && cutout?.Busy!=true &&
         companion?.IsVisible!=true && network?.IsVisible!=true &&
         !NetworkWindow.Installing && Monitor.SystemMeter.Enabled==false && menu?.IsVisible!=true &&
@@ -72,6 +73,8 @@ public partial class App : Application
     RegisteredWaitHandle? mediaListener;
     MediaWindow? media;
     CivitaiWindow? civitai;
+    internal CivitaiAutoSync? CivitaiAutoSync { get; private set; }
+    internal bool IsCivitaiBusy => civitai?.Busy == true;
     CutoutWindow? cutout;
     CompanionCard? companion;
     ClipboardDownloads? copiedLinks;
@@ -158,6 +161,7 @@ public partial class App : Application
     {
         if (recorder?.Active == true && !await recorder.Stop()) return;
         copiedLinks?.Dispose();
+        CivitaiAutoSync?.Dispose();
         civitai?.Terminate();
         cutout?.Terminate();
         if (media != null) await media.StopTasks();
@@ -301,6 +305,8 @@ public partial class App : Application
         if (e.Args is ["--record"]) ShowRecorder();
         if (e.Args is ["--media"]) ShowMedia();
         Updates.Start();
+        CivitaiAutoSync = new CivitaiAutoSync(this);
+        CivitaiAutoSync.Start();
         if(e.Args is ["--updated",var id]) UpdateInstaller.Signal(id);
     }
 
