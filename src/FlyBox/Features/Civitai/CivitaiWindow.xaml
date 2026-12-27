@@ -147,7 +147,7 @@
          <TextBlock x:Name="EmptyHint" Style="{StaticResource Minor}" Text="点击右上角「刷新关注列表」从 civitai.red 拉取你关注的画师。" HorizontalAlignment="Center" TextAlignment="Center" MaxWidth="420"/>
         </StackPanel>
 
-        <ListBox x:Name="CreatorList" VirtualizingStackPanel.IsVirtualizing="True" VirtualizingStackPanel.VirtualizationMode="Recycling">
+        <ListBox x:Name="CreatorList" VirtualizingStackPanel.IsVirtualizing="True" VirtualizingStackPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel" ScrollViewer.CanContentScroll="True">
          <ListBox.ItemTemplate>
           <DataTemplate>
            <Border BorderThickness="0,0,0,1" BorderBrush="{DynamicResource OutlineBrush}" Padding="6,12" Loaded="CreatorRowLoaded" DataContextChanged="CreatorRowDataContextChanged">
@@ -176,15 +176,15 @@
                <TextBlock Text="{Binding Detail}" Style="{StaticResource Minor}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
               </StackPanel>
              </DockPanel>
-             <ItemsControl ItemsSource="{Binding Previews}" Visibility="{Binding PreviewVisibility}" Margin="0,10,0,2">
+             <ItemsControl ItemsSource="{Binding Previews}" Visibility="{Binding PreviewVisibility}" Height="138" Margin="0,10,0,2">
               <ItemsControl.ItemsPanel>
                <ItemsPanelTemplate>
-                <WrapPanel Orientation="Horizontal"/>
+                <StackPanel Orientation="Horizontal"/>
                </ItemsPanelTemplate>
               </ItemsControl.ItemsPanel>
               <ItemsControl.ItemTemplate>
                <DataTemplate>
-                <Border Width="100" Height="134" CornerRadius="8" Margin="0,0,8,6" ClipToBounds="True"
+                <Border Width="100" Height="134" CornerRadius="8" Margin="0,0,8,0" ClipToBounds="True"
                         BorderThickness="1" BorderBrush="{DynamicResource OutlineBrush}"
                         Background="{DynamicResource NavBrush}" Cursor="Hand"
                         MouseLeftButtonUp="PreviewThumbClick" ToolTip="{Binding Tooltip}">

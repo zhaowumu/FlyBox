@@ -57,7 +57,7 @@ public partial class CivitaiWindow : Window
         public string UpdateBadgeText => NewCount > 0 ? (HasMoreNew ? $"+{NewCount}+ 新" : $"+{NewCount} 新") : "";
         public Visibility UpdateBadgeVisibility => NewCount > 0 ? Visibility.Visible : Visibility.Collapsed;
         public Visibility FolderVisibility => string.IsNullOrEmpty(LocalFolder) ? Visibility.Collapsed : Visibility.Visible;
-        public Visibility PreviewVisibility => !CompactMode && Previews.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        public Visibility PreviewVisibility => !CompactMode ? Visibility.Visible : Visibility.Collapsed;
 
         public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -88,6 +88,7 @@ public partial class CivitaiWindow : Window
     bool verifying;
     bool unfollowing;
     bool syncingUi;
+    bool reloading;
 
     internal bool Busy => fetching != null || syncing != null || probing != null || verifying;
 
@@ -95,7 +96,9 @@ public partial class CivitaiWindow : Window
     {
         app = owner;
         options = app.Settings.Civitai;
+        syncingUi = true;
         InitializeComponent();
+        syncingUi = false;
 
         // 若首次使用且尚未配置，但本机存在旧版 CivitaiSyncTool 配置，自动预填方便开箱即用。
         if (string.IsNullOrWhiteSpace(options.ApiKey) && string.IsNullOrWhiteSpace(options.Username))
@@ -117,10 +120,10 @@ public partial class CivitaiWindow : Window
         creators = CivitaiLibrary.LoadCache(app.Root);
         SyncSettingsFields();
         FollowingTab.IsChecked = true;
+        RefreshList();
         Closing += (_, e) => { if (!lifetime.IsCancellationRequested) { e.Cancel = true; Hide(); } };
         if (app.CivitaiAutoSync != null)
             app.CivitaiAutoSync.Completed += OnAutoSyncCompleted;
-        _ = ReloadLocalStatsAsync();
     }
 
     void OnAutoSyncCompleted(AutoSyncSummary summary) => Dispatcher.InvokeAsync(() =>
@@ -302,6 +305,7 @@ public partial class CivitaiWindow : Window
 
     async Task ReloadLocalStatsAsync(bool forceImport = false)
     {
+        if (reloading && !forceImport) return;
         string folder = options.DataFolder;
         if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder))
         {
@@ -311,38 +315,51 @@ public partial class CivitaiWindow : Window
             RefreshList();
             return;
         }
-        var activeDb = EnsureDb();
-        if (activeDb == null) return;
-
-        bool needImport = forceImport || activeDb.IsEmpty();
-        if (needImport)
-            Status.Text = "正在初始化 flybox.db 并导入现有图库索引…";
-
-        var result = await Task.Run(() =>
+        reloading = true;
+        try
         {
-            (int Creators, int Records, int Files)? imported = null;
-            if (needImport) imported = activeDb.ImportLegacyFolder();
-            var ratings = activeDb.GetCreatorRatings();
-            // 一次性把旧版 preferences.json 里的特别关注迁移为 5 星写入 flybox.db
-            if (ratings.Count == 0 && options.Starred is { Count: > 0 })
+            var activeDb = await Task.Run(EnsureDb);
+            if (lifetime.IsCancellationRequested) return;
+            if (activeDb == null)
             {
-                foreach (var s in options.Starred)
-                {
-                    if (string.IsNullOrWhiteSpace(s)) continue;
-                    activeDb.SetCreatorRating(s, 5);
-                    ratings[s] = 5;
-                }
+                RefreshList();
+                return;
             }
-            return (imported, activeDb.GetCreatorSummaries(), activeDb.GetCreatorPreviewPaths(MaxPreviewsPerCreator), ratings);
-        });
-        if (lifetime.IsCancellationRequested) return;
-        dbSummaries = result.Item2;
-        dbPreviews = result.Item3;
-        creatorRatings = result.Item4;
-        if (result.imported is { } imp && (imp.Records > 0 || forceImport))
-            Status.Text = $"flybox.db 索引就绪：导入 {imp.Creators} 位画师、{imp.Records} 条记录、{imp.Files} 份本地媒体。";
-        UpdateSidebar();
-        RefreshList();
+
+            bool needImport = forceImport || await Task.Run(activeDb.IsEmpty);
+            if (needImport)
+                Status.Text = "正在初始化 flybox.db 并导入现有图库索引…";
+
+            var result = await Task.Run(() =>
+            {
+                (int Creators, int Records, int Files)? imported = null;
+                if (needImport) imported = activeDb.ImportLegacyFolder();
+                var ratings = activeDb.GetCreatorRatings();
+                // 一次性把旧版 preferences.json 里的特别关注迁移为 5 星写入 flybox.db
+                if (ratings.Count == 0 && options.Starred is { Count: > 0 })
+                {
+                    foreach (var s in options.Starred)
+                    {
+                        if (string.IsNullOrWhiteSpace(s)) continue;
+                        activeDb.SetCreatorRating(s, 5);
+                        ratings[s] = 5;
+                    }
+                }
+                return (imported, activeDb.GetCreatorSummaries(), activeDb.GetCreatorPreviewPaths(MaxPreviewsPerCreator), ratings);
+            });
+            if (lifetime.IsCancellationRequested) return;
+            dbSummaries = result.Item2;
+            dbPreviews = result.Item3;
+            creatorRatings = result.Item4;
+            if (result.imported is { } imp && (imp.Records > 0 || forceImport))
+                Status.Text = $"flybox.db 索引就绪：导入 {imp.Creators} 位画师、{imp.Records} 条记录、{imp.Files} 份本地媒体。";
+            UpdateSidebar();
+            RefreshList();
+        }
+        finally
+        {
+            reloading = false;
+        }
     }
 
     void RefreshList()
@@ -366,7 +383,9 @@ public partial class CivitaiWindow : Window
                 ? $"本地 {files} 份" + (total > 0 ? $"   ·   记录 {total}" : "") + (ignored > 0 ? $"   ·   忽略 {ignored}" : "")
                 : (total > 0 ? $"本地 0 份   ·   记录 {total}" : "本地尚未下载");
             if (!string.IsNullOrWhiteSpace(st?.LastSyncAt)) detail += $"   ·   更新 {st.LastSyncAt}";
-            string creatorDir = string.IsNullOrWhiteSpace(options.DataFolder) ? "" : Path.Combine(options.DataFolder, c.Username);
+            string creatorDir = files > 0 && !string.IsNullOrWhiteSpace(options.DataFolder)
+                ? Path.Combine(options.DataFolder, c.Username)
+                : "";
             dbPreviews.TryGetValue(c.Username, out var localPaths);
             var row = new CreatorRow
             {
@@ -377,7 +396,7 @@ public partial class CivitaiWindow : Window
                 NewCount = upd.Count,
                 HasMoreNew = upd.HasMore,
                 CompactMode = compact,
-                LocalFolder = Directory.Exists(creatorDir) ? creatorDir : "",
+                LocalFolder = creatorDir,
                 LocalPreviewPaths = localPaths ?? []
             };
             if (!compact && previewCache.TryGetValue(c.Username, out var cached) && cached.Count > 0)

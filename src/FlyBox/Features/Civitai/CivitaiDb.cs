@@ -900,7 +900,6 @@ internal sealed class CivitaiDb
             foreach (var (path, postId) in items)
             {
                 if (picked.Count >= maxPerCreator) break;
-                if (!File.Exists(path)) continue;
                 if (postId <= 0 || seenPosts.Add(postId))
                     picked.Add(path);
                 else if (fallback.Count < maxPerCreator)
